@@ -54,10 +54,7 @@ type GPUInfo struct {
 // from PDH on Windows, /proc/stat on Linux, or Mach through gopsutil on macOS.
 type CPUInfo = noderec.CPUInfo
 
-// MemoryInfo is the node-level physical-RAM readout. TotalBytes is reported by
-// ghw at startup except on macOS, where gopsutil supplies both total and used
-// memory through Mach. Windows used memory comes from GlobalMemoryStatusEx and
-// Linux used memory comes from /proc/meminfo.
+// MemoryInfo reports RAM available to this node, including any container limit.
 type MemoryInfo = noderec.MemoryInfo
 
 type NodeInfoResponse struct {
@@ -226,10 +223,16 @@ func buildResponse(gpus []GPUInfo, cpuStatic *CPUInfo, memTotal uint64, snap sta
 }
 
 func buildResponseAt(gpus []GPUInfo, cpuStatic *CPUInfo, memTotal uint64, snap statsSnapshot, hostUUID string, clusterUUID *string, now time.Time) NodeInfoResponse {
+	if snap.MemLimitBytes != 0 {
+		memTotal = snap.MemLimitBytes
+	}
 	outGPUs := mergeGPUInventory(gpus, snap.GPUInventory)
 	for i := range outGPUs {
 		gpu := &outGPUs[i]
 		if gpu.usesSystemMemoryUsage {
+			if snap.MemLimitBytes != 0 {
+				gpu.VramBytes = memTotal
+			}
 			gpu.VramUsedBytes = snap.MemUsedBytes
 		}
 		if s, ok := snap.GPU[gpu.statsKey]; ok {

@@ -229,7 +229,7 @@ export function BackendRow({
             <BackendFooter
                 backend={displayBackend}
                 targetOs={targetOs}
-                showUninstall={isLocalNode}
+                showUninstall={isLocalNode && displayBackend.type !== 'basalt'}
                 disabled={controlsDisabled}
                 onUninstall={requestUninstall}
             />
@@ -253,6 +253,14 @@ export function BackendRow({
                         targetOs={targetOs}
                         onInstall={handleInstall}
                     />
+                    {displayBackend.type === 'basalt' &&
+                        displayBackend.processStatus === 'not-installed' && (
+                            <p className="mt-2 text-sm text-secondary">
+                                Basalt v0.10 requires NVIDIA Blackwell (12.0 or 12.1), CUDA 13 and
+                                uv. Installation includes the engine only. Configure a model before
+                                starting.
+                            </p>
+                        )}
                     {checkFailure && (
                         <InlineErrorBanner
                             className="mt-4"

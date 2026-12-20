@@ -6,7 +6,29 @@ import { EngineType } from '@/shared/types/engines'
 
 export type WorkloadState = (typeof WorkloadStates)[number]
 
+export interface JobDetail {
+    requestId: string
+    application: string | null
+    elapsedMs: number
+    firstByteMs: number | null
+    firstTokenMs: number | null
+    firstOutputMs: number | null
+    inputTokens: number | null
+    outputTokens: number | null
+    totalTokens: number | null
+    reasoningTokens: number | null
+    tokensPerSecond: number | null
+    attempts: {
+        engine: EngineType
+        model: string
+        node: string
+        outcome: string
+        http: number | null
+    }[]
+}
+
 export interface Workload {
+    detail?: JobDetail
     id: string
     model: string
     engine: EngineType

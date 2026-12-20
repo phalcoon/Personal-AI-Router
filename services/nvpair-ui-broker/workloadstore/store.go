@@ -7,7 +7,9 @@
 // display state converges no matter what order the underlying lifecycle events
 // arrive in.
 //
-// A workload is keyed globally by (originatedFrom, engine, runId, id). The bare
+// Native workloads use (originatedFrom, engine, runId, id). Managed gateway
+// requests keep their random request ID across engine changes, so their key
+// omits the placement engine. The bare native
 // request id isn't unique — each engine proxy counts from 1 and resets on
 // restart — so engine plus the proxy's per-process runId nonce make the identity
 // unique across concurrent engines and successive runs. The merge rule (see
@@ -40,6 +42,9 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"nvpair-shared/jobmetrics"
+	"nvpair-shared/usage"
 )
 
 // Key identifies a workload cluster-wide: its origin node and the
@@ -57,6 +62,8 @@ type Key struct {
 // risks drifting from) the Workload schema — the projected fields below are
 // only what the merge rule and the node-loss sweep need.
 type Record struct {
+	Engine      string
+	Seq         int64
 	Origin      string
 	ID          string
 	State       string
@@ -98,6 +105,7 @@ type Record struct {
 // Incoming is a parsed workload lifecycle upsert handed to Apply. Info carries
 // the full workloadInfo so an accepted event can be forwarded/persisted whole.
 type Incoming struct {
+	Seq         int64
 	Origin      string
 	Engine      string
 	RunID       string
@@ -112,8 +120,11 @@ type Incoming struct {
 // Store is the in-memory workload index. Persistence and RPC wiring live in
 // separate files; this file is pure state + the merge rule.
 type Store struct {
-	mu      sync.Mutex
-	records map[Key]Record
+	diskMu       sync.Mutex
+	retention    *usage.Retention
+	scrubPending bool
+	mu           sync.Mutex
+	records      map[Key]Record
 	// now is the store clock; overridable in tests. It returns a time.Time rather
 	// than epoch ms so elapsed-interval comparisons (LastSeen) can use monotonic
 	// readings; the epoch-ms fields derive from it with UnixMilli at the wire and
@@ -144,6 +155,7 @@ func New() *Store {
 // for a payload missing the required identity fields (id, originatedFrom).
 func ParseIncoming(info json.RawMessage) (Incoming, bool) {
 	var hdr struct {
+		Seq            int64  `json:"seq"`
 		ID             string `json:"id"`
 		Engine         string `json:"engine"`
 		RunID          string `json:"runId"`
@@ -161,6 +173,7 @@ func ParseIncoming(info json.RawMessage) (Incoming, bool) {
 		completedAt = *hdr.CompletedAt
 	}
 	return Incoming{
+		Seq:         hdr.Seq,
 		Origin:      hdr.OriginatedFrom,
 		Engine:      hdr.Engine,
 		RunID:       hdr.RunID,
@@ -232,6 +245,9 @@ func (s *Store) apply(in Incoming, inferred bool) bool {
 
 // applyLocked is apply's body. Caller holds s.mu.
 func (s *Store) applyLocked(in Incoming, inferred bool) bool {
+	if s.retention != nil && isTerminal(in.State) && (s.retention.Detail == 0 || in.CompletedAt < s.retention.Cut(0, s.now().UnixMilli())) {
+		return false
+	}
 	if in.ID == "" || in.Origin == "" {
 		return false
 	}
@@ -289,7 +305,12 @@ func (s *Store) applyLocked(in Incoming, inferred bool) bool {
 	case ri < rc:
 		return false
 	default:
-		if in.ScheduledOn != cur.ScheduledOn {
+		// Replayed placements may arrive after a newer queue migration.
+		// A higher rank (especially terminal) has already won above.
+		if in.Seq > 0 && cur.Seq > in.Seq {
+			return false
+		}
+		if in.ScheduledOn != cur.ScheduledOn || in.Engine != cur.Engine || (!cur.Terminal && in.Seq > cur.Seq) {
 			s.putLocked(key, in, inferred)
 			return true
 		}
@@ -529,11 +550,13 @@ func (s *Store) putLocked(key Key, in Incoming, inferred bool) {
 
 // keyOf builds the full identity key for an incoming event.
 func keyOf(in Incoming) Key {
-	return Key{Origin: in.Origin, Engine: in.Engine, RunID: in.RunID, ID: in.ID}
+	return Key{Origin: in.Origin, Engine: jobmetrics.IdentityEngine(in.Engine, in.RunID, in.ID), RunID: in.RunID, ID: in.ID}
 }
 
 func recordFrom(in Incoming, now time.Time) Record {
 	return Record{
+		Engine:      in.Engine,
+		Seq:         in.Seq,
 		Origin:      in.Origin,
 		ID:          in.ID,
 		State:       in.State,

@@ -191,7 +191,7 @@ let overviewWindow: BrowserWindow | null = null
 let overviewReady = false
 let pendingOverviewCommands: OverviewCommand[] = []
 
-function getOverviewWindow(): BrowserWindow | null {
+export function getOverviewWindow(): BrowserWindow | null {
     return overviewWindow && !overviewWindow.isDestroyed() ? overviewWindow : null
 }
 

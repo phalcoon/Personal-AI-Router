@@ -230,6 +230,9 @@ type hfModelRow struct {
 
 // hfSibling is one file in a Hugging Face repo.
 type hfSibling struct {
+	LFS struct {
+		SHA256 string `json:"sha256"`
+	} `json:"lfs"`
 	RFilename string `json:"rfilename"`
 	// Size is reported only when the repo is asked for with blobs=true.
 	Size int64 `json:"size"`
@@ -373,6 +376,8 @@ func newCatalogService() *catalogService {
 func (c *catalogService) Catalog(ctx context.Context, engine, platform, arch, query, selectedSource string) (CatalogResult, error) {
 	platform, arch = catalogTarget(platform, arch)
 	switch normalizeCatalogEngine(engine) {
+	case "basalt":
+		return c.basaltCatalog(ctx, platform, arch, query)
 	case "ollama":
 		result, err := c.ollamaCatalog()
 		if err != nil {

@@ -662,6 +662,22 @@ func TestOllamaManifest_UsesDeclaredBindAddress(t *testing.T) {
 	}
 }
 
+func TestIKLlamaManifest_UsesModelListAfterReadiness(t *testing.T) {
+	reg := NewRegistry()
+	require.NoError(t, reg.LoadFS(bundledManifests, "manifests"))
+	m, ok := reg.Get("ikllama")
+	require.True(t, ok)
+	require.NotEmpty(t, m.Platforms)
+	for key, p := range m.Platforms {
+		t.Run(key, func(t *testing.T) {
+			require.NotNil(t, p.Runtime.Ready)
+			require.NotNil(t, p.Runtime.Health)
+			assert.Equal(t, "http://127.0.0.1:{port}/health", p.Runtime.Ready.HTTP)
+			assert.Equal(t, "http://127.0.0.1:{port}/v1/models", p.Runtime.Health.HTTP)
+		})
+	}
+}
+
 // TestLMStudioManifestBindsLoopback pins LM Studio to the same loopback-only
 // policy as Ollama: runtime.bind is 127.0.0.1 and the start command still
 // passes `--bind {host}` (which resolves to loopback), so the engine is reached

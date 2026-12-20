@@ -326,10 +326,25 @@ func pressureOf(ranks []NodeRank, id string) int {
 	return -1
 }
 
-// TestApplyUpsert_CrossEngineSameIDDistinct: Ollama and LM Studio each mint id
-// "1" for the same origin. They must remain two catalog entries (keyed by
-// engine + runId), so node-wide pending includes both. Keyed on the bare
-// (origin,id) the second upsert would clobber the first.
+func TestGatewayMigration_PendingFollowsRequest(t *testing.T) {
+	m := NewManager(NewCodec(nopRW{}), time.Second)
+	m.nodes["a"], m.nodes["b"] = true, true
+	w := workload{ID: "0123456789abcdef0123456789abcdef", RunID: "one", Engine: "basalt", State: "queued", OriginatedFrom: "gateway", ScheduledOn: "a"}
+	require.True(t, m.applyUpsert(upsertJSON(t, w)))
+	w.Engine, w.ScheduledOn = "lmstudio", "b"
+	require.True(t, m.applyUpsert(upsertJSON(t, w)))
+	_, ranks := m.rank()
+	assert.Zero(t, pendingOf(ranks, "a"))
+	assert.Equal(t, 1, pendingOf(ranks, "b"))
+	w.State = "running"
+	m.applyUpsert(upsertJSON(t, w))
+	require.Len(t, m.catalog, 1)
+	w.State = "completed"
+	require.True(t, m.applyUpsert(upsertJSON(t, w)))
+	assert.Empty(t, m.catalog)
+}
+
+// Native engines can independently mint the same counter value.
 func TestApplyUpsert_KeepsSameWorkloadIDDistinctAcrossEngines(t *testing.T) {
 	m := NewManager(NewCodec(nopRW{}), time.Second)
 	m.nodes["a"] = true

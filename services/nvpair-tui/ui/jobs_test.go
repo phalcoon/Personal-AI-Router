@@ -7,10 +7,24 @@ import (
 	"fmt"
 	"testing"
 
+	"nvpair-shared/jobmetrics"
+
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestJobs_ShowsApplicationAndActualEngineAfterRetry(t *testing.T) {
+	v := newJobsView(nil)
+	v.showAll = true
+	v.upsert(workload{ID: "r", Engine: "basalt", State: "completed", OriginatedFrom: "gateway", ScheduledOn: "owner", Model: "public", Detail: &jobmetrics.Detail{Application: "Example", ElapsedMS: 1200, Attempts: []jobmetrics.Attempt{{Engine: "ikllama", Model: "resolved"}}}})
+	rows := v.table.Rows()
+	require.Len(t, rows, 1)
+	assert.Equal(t, "public → resolved", rows[0][1])
+	assert.Equal(t, engineDisplayName("ikllama"), rows[0][2])
+	assert.Contains(t, rows[0][4], "Example")
+	assert.Equal(t, "1.2s", rows[0][6])
+}
 
 // TestJobsHistoryIsBounded is the guard for a leak in a program meant to be left
 // running. The broker never tells a client to forget a job, so without a cap

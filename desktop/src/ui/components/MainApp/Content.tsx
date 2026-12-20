@@ -11,6 +11,9 @@ import WorkloadNodeConnections from '@/ui/components/Workloads/WorkloadNodeConne
 import ContentBar from './ContentBar'
 import NodeList from '@/ui/components/NodeList/NodeList'
 import Settings from '@/ui/components/Settings'
+import Usage from '@/ui/components/Usage'
+import Benchmarks from '@/ui/components/Benchmarks'
+import Activity from '@/ui/components/Activity'
 import { useJobsFilterState } from '@/ui/hooks/useJobsFilterState'
 import { useOverviewUiStore } from '@/ui/stores/overview-ui.store'
 
@@ -42,6 +45,12 @@ export default function ClusterContent({
             />
             {activeTab === 'settings' ? (
                 <Settings />
+            ) : activeTab === 'activity' ? (
+                <Activity />
+            ) : activeTab === 'usage' ? (
+                <Usage />
+            ) : activeTab === 'benchmarks' ? (
+                <Benchmarks />
             ) : (
                 <Flex className={ContentBaseClass}>
                     <WorkloadListView filter={filter} setFilter={handleSetFilter} />

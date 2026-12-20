@@ -6,6 +6,8 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+
+	"nvpair-shared/jobmetrics"
 )
 
 // Version is stamped at build time via -ldflags "-X main.Version=...".
@@ -66,18 +68,19 @@ func isLifecycleMethod(method string) bool {
 // actually ran) — both supplied by the Broker/proxy and passed through
 // opaquely (ScheduledOn optional/additive, absent until a target is chosen).
 type Workload struct {
-	ID             string        `json:"id"`
-	Model          string        `json:"model"`
-	Engine         string        `json:"engine"`
-	RunID          string        `json:"runId,omitempty"`
-	State          WorkloadState `json:"state"`
-	OriginatedFrom string        `json:"originatedFrom"`
-	ScheduledOn    string        `json:"scheduledOn,omitempty"`
-	CreatedAt      int64         `json:"createdAt"`
-	StartedAt      *int64        `json:"startedAt"`
-	CompletedAt    *int64        `json:"completedAt"`
-	Error          *string       `json:"error"`
-	RequesterID    *string       `json:"requesterId"`
+	Detail         *jobmetrics.Detail `json:"detail,omitempty"`
+	ID             string             `json:"id"`
+	Model          string             `json:"model"`
+	Engine         string             `json:"engine"`
+	RunID          string             `json:"runId,omitempty"`
+	State          WorkloadState      `json:"state"`
+	OriginatedFrom string             `json:"originatedFrom"`
+	ScheduledOn    string             `json:"scheduledOn,omitempty"`
+	CreatedAt      int64              `json:"createdAt"`
+	StartedAt      *int64             `json:"startedAt"`
+	CompletedAt    *int64             `json:"completedAt"`
+	Error          *string            `json:"error"`
+	RequesterID    *string            `json:"requesterId"`
 	// Seq numbers a workload's events in emission order, assigned by the
 	// producer. It exists so dedup can tell a new event from a redelivery even
 	// when the two carry the same state and placement — see keyLifecycle.
@@ -127,6 +130,10 @@ func parseLifecycle(params json.RawMessage) (*Workload, error) {
 	}
 	if w.OriginatedFrom == "" {
 		return nil, fmt.Errorf("workloadInfo.originatedFrom is required")
+	}
+	w.Detail = w.Detail.Clean()
+	if w.Error != nil {
+		*w.Error = jobmetrics.SafeFailure(*w.Error)
 	}
 	return w, nil
 }

@@ -48,6 +48,7 @@ type engineUpdater struct {
 }
 
 var engineUpdaters = map[string]engineUpdater{
+	engines.NameBasalt:   {(*Executor).CheckBasaltUpdate, (*Executor).UpdateBasalt},
 	engines.NameOllama:   {(*Executor).CheckOllamaUpdate, (*Executor).UpdateOllama},
 	engines.NameLlamaCPP: {(*Executor).CheckLlamaCppUpdate, (*Executor).UpdateLlamaCpp},
 	engines.NameLMStudio: {(*Executor).CheckLMStudioUpdate, (*Executor).UpdateLMStudio},

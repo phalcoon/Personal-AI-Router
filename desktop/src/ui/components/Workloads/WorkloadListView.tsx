@@ -7,12 +7,13 @@ import { OverlayScrollbarsComponent } from 'overlayscrollbars-react'
 import type { PartialOptions } from 'overlayscrollbars'
 import { Flipper, Flipped } from 'react-flip-toolkit'
 import {
-    useActiveWorkloads,
+    useDisplayedJobs,
     useCancelledWorkloads,
     useCompletedWorkloads,
     useFailedWorkloads
 } from '@/ui/stores/workloads.store'
 import WorkloadItemCard from './WorkloadItemCard'
+import { WORKLOAD_COLOR_MAP } from '@/ui/constants/colors'
 import JobsFilter from '@/ui/components/JobsFilter'
 import { CONNECTIONS_WIDTH, MAX_HISTORY_ITEMS } from '@/ui/constants/app'
 import type { Workload, WorkloadState } from '@/shared/types/workloads'
@@ -44,7 +45,9 @@ const HISTORY_BUCKET: Record<WorkloadState, JobsFilterType | null> = {
 }
 
 function WorkloadListView({ filter, setFilter }: WorkloadListViewProps) {
-    const activeWorkloads = useActiveWorkloads()
+    const activeWorkloads = useDisplayedJobs()
+    const queued = activeWorkloads.filter(w => w.state === 'queued').length
+    const running = activeWorkloads.length - queued
     const completedWorkloads = useCompletedWorkloads()
     const failedWorkloads = useFailedWorkloads()
     const cancelledWorkloads = useCancelledWorkloads()
@@ -96,6 +99,18 @@ function WorkloadListView({ filter, setFilter }: WorkloadListViewProps) {
         >
             <Flex align="center" className="shrink-0 pl-4 pt-2 pb-1 dir-ltr">
                 <JobsFilter setFilter={setFilter} values={jobValues} />
+                {activeWorkloads.length > 0 && (
+                    <div
+                        role="status"
+                        className="ml-auto flex items-center gap-3 whitespace-nowrap"
+                        title="Basalt reports totals. PAIR estimates individual queue positions by arrival time."
+                    >
+                        <Text kind="body/semibold/sm">{running} running</Text>
+                        <Text kind="body/semibold/sm" style={{ color: WORKLOAD_COLOR_MAP.teal }}>
+                            {queued} queued
+                        </Text>
+                    </div>
+                )}
             </Flex>
             <div style={{ width: 'calc(100% + 20px)', marginLeft: '10px', opacity: 0.75 }}>
                 <Divider className="shrink-0 max-h-px" />
@@ -132,7 +147,12 @@ function WorkloadListView({ filter, setFilter }: WorkloadListViewProps) {
                                     return (
                                         <Flipped key={key} flipId={key}>
                                             <div>
-                                                <WorkloadItemCard workload={workload} />
+                                                <WorkloadItemCard
+                                                    workload={workload}
+                                                    compact={
+                                                        activeWorkloads.length > 4 && filter.active
+                                                    }
+                                                />
                                             </div>
                                         </Flipped>
                                     )

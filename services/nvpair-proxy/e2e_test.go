@@ -36,6 +36,11 @@ import (
 // artifact out of the CI gate entirely, in the change that replaces that
 // artifact. OnceValues pays the cost once, only when an e2e case runs.
 var buildProxyBinary = sync.OnceValues(func() (string, error) {
+	// Cross-compiled test runners can exercise the staged release artifact
+	// on a target without a Go toolchain.
+	if binary := os.Getenv("NVPAIR_TEST_PROXY_BINARY"); binary != "" {
+		return filepath.Abs(binary)
+	}
 	tmp, err := os.MkdirTemp("", "nvpair-proxy-e2e-*")
 	if err != nil {
 		return "", err

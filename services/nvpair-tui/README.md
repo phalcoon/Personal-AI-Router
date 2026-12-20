@@ -5,6 +5,15 @@ SPDX-License-Identifier: Apache-2.0
 
 # nvpair-tui
 
+The [Jobs table](../../docs/client-gateway-phase-5.md) includes the application
+and origin in FROM. The model and engine columns follow the latest attempt.
+TIME shows active age or terminal elapsed time when detail is available.
+
+For headless gateway enrollment, use `--gateway-authority self` on the
+designated primary and `--gateway-authority <paired-node-uuid>` on replicas.
+This choice persists. Enrollment alone leaves new listeners disabled.
+See [gateway administration](../../docs/client-gateway-phase-2.md).
+
 A terminal UI for running and supervising the NVPAIR fleet on a **headless
 machine over SSH**, where the bundled graphical UI cannot run. That is its
 purpose: it is an operations tool for hosts without a desktop, not a replacement

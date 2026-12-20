@@ -112,10 +112,10 @@ interface PendingAction {
  * other command keeps 60 seconds.
  */
 function timeoutFor(command: EngineCommandType, engineType: EngineType): number {
-    if (command === 'loadModel' && engineType === 'ollama') {
+    if (command === 'loadModel' && (engineType === 'ollama' || engineType === 'basalt')) {
         return OLLAMA_LOAD_PENDING_TIMEOUT_MS
     }
-    if (command === 'loadModel' && engineType === 'vllm') {
+    if (command === 'loadModel' && EngineCapabilities[engineType].loadRestartsEngine) {
         return VLLM_LOAD_PENDING_TIMEOUT_MS
     }
     if (command === 'deleteModel' && EngineCapabilities[engineType]?.restartsOnModelDelete) {

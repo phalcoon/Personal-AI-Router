@@ -8,7 +8,7 @@ import { GPU_COLOR_PALETTE, VRAM_COLOR_PALETTE, WORKLOAD_COLOR_MAP } from '@/ui/
 export function getWorkloadStateColor(state: WorkloadState): BadgeColor {
     switch (state) {
         case 'queued':
-            return 'yellow'
+            return 'teal'
         case 'running':
             return 'blue'
         case 'completed':
@@ -28,7 +28,7 @@ export function getWorkloadStateColor(state: WorkloadState): BadgeColor {
 export function getWorkloadColorBar(state: WorkloadState): string {
     switch (state) {
         case 'queued':
-            return WORKLOAD_COLOR_MAP.yellow
+            return WORKLOAD_COLOR_MAP.teal
         case 'running':
             return WORKLOAD_COLOR_MAP.blue
         case 'completed':

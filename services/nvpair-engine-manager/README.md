@@ -952,3 +952,31 @@ while OFF. The broker retains this inventory to restore local routes before it
 forwards the next ON event. It is not advertised while OFF and never marks a
 cached model loaded. Desktop, TUI and scanner residency consumers continue to
 use `loadedByEngine`; disk inventory uses `downloadedByEngine`.
+
+## Basalt and ik-llama on Linux
+
+The Linux amd64 and arm64 manifests detect existing installations. Run the
+updated PAIR services on each participating node and use the matching desktop
+build. A peer with the original engine manager cannot expose these controls.
+
+* Basalt uses the existing systemd user unit at
+  `~/.config/systemd/user/basalt.service`. The unit owns the launch arguments,
+  model configuration, network binding and boot policy. PAIR uses the local
+  API on port 8000 by default and verifies `basalt.version` in `/props`.
+  Its proxy prefers port 18000. An explicit toggle starts or stops the unit
+  without changing its enablement. Exiting PAIR leaves the unit running.
+  Model discovery reads `/v1/models`, including unloaded models. Load and
+  eject use `/v1/load` and `/v1/unload`. Register new models in Basalt.
+  PAIR follows inventory changes without a second model list.
+* ik-llama uses the ik_llama.cpp server at `~/.local/bin/ik-llama-server`.
+  Place GGUF models under `~/.ik-llama/models` or override `models_dir`
+  in the user manifest. PAIR scans subdirectories, excludes symlinks,
+  projection files and secondary shards, and uses the relative file name
+  as the model alias. Load selects a model and starts or restarts the server.
+  Eject stops the serving process. The default backend port is 18081 and
+  the proxy prefers 18080. Only the currently served model is advertised.
+
+Install and update the engines and manage model downloads in their own tools.
+Neither adapter downloads or deletes model files. PAIR cluster authentication
+protects the PAIR peer connection. It does not change access to a separately
+exposed Basalt listener.

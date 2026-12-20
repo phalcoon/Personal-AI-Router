@@ -57,10 +57,11 @@ type EngineStatus struct {
 
 // engineState is the per-engine runtime state.
 type engineState struct {
-	manifest   *Manifest
-	plat       *Platform
-	logs       *logBuffer
-	installDir string
+	basaltDiscovery basaltDiscovery
+	manifest        *Manifest
+	plat            *Platform
+	logs            *logBuffer
+	installDir      string
 	// bundledInstall is the unmodified vendor recipe, available only when
 	// this engine's active install directory matches the bundled location.
 	bundledInstall *Install

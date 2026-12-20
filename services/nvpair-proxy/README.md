@@ -19,6 +19,28 @@ listener; the broker asks for each engine's facade with `facade/enable`, which
 carries that engine's port and alias addresses. A flag cannot express this,
 because the broker plans a different port for each engine.
 
+### Automatic reasoning effort
+
+For OpenAI chat completions and responses, the serving proxy checks the native
+model after routing and preparation. It reads supported reasoning levels from
+`/v1/models`. For ik-llama and llama.cpp it can also read a literal list of
+accepted levels in the loaded model's `/props` chat template. It never executes
+the template. The cache is local to the engine and keyed by backend and model.
+Known results expire after a minute and unknown results after five seconds.
+
+Supported levels pass through. For an unsupported level PAIR chooses the
+nearest supported level, preferring higher effort on ties. For example,
+`medium` becomes `high` on a model offering `low` and `high`. Only `none` and
+`off` substitute for each other. An explicit `supports_reasoning: false`
+without a supported list removes the effort parameter. Unknown capabilities
+leave it unchanged. Each serving node needs the updated proxy.
+
+For LM Studio chat completions, PAIR also checks the matching native model's
+`/api/v1/models` reasoning options. It sends `none` for `off` and caps `max`
+at `xhigh`. A named function selection becomes `required` with only that
+function offered when the name resolves uniquely. On HTTP 400 the proxy logs
+only a fixed rejection category and returns the original error to the caller.
+
 They share a process on purpose. Between scheduler snapshots a facade takes
 short-lived reservations for work it has dispatched, and those live in the
 process — a process per engine split that picture, so simultaneous bursts on

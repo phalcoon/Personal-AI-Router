@@ -14,7 +14,7 @@
       ]
     },
     "args": ["serve"],
-    "env": { "OLLAMA_HOST": "{host}:{port}" },
+    "env": { "OLLAMA_HOST": "{host}:{port}", "OLLAMA_KEEP_ALIVE": "-1" },
     "bind": "127.0.0.1",
     "port": 11434,
     "ready": { "http": "http://127.0.0.1:{port}/api/version", "status": 200, "timeout_s": 600 },

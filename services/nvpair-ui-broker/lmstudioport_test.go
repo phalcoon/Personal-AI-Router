@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"nvpair-shared/engines"
+	"nvpair-shared/modelrequest"
 )
 
 // The wire names of the facade-scoped methods the broker sends LM Studio's
@@ -348,11 +349,13 @@ func TestManagedLMStudioFallback_RemainsPendingUntilGateCloses(t *testing.T) {
 func TestManagedLMStudioConcurrentReady_WaitsForFallbackRebind(t *testing.T) {
 	proxyClient, proxyServer := net.Pipe()
 	errorsClient, errorsServer := net.Pipe()
+	serverDone := make(chan struct{})
 	t.Cleanup(func() {
 		_ = proxyClient.Close()
 		_ = proxyServer.Close()
 		_ = errorsClient.Close()
 		_ = errorsServer.Close()
+		<-serverDone
 	})
 
 	proxy := &proxyProcess{peer: NewPeer(NewCodec(proxyClient))}
@@ -363,8 +366,9 @@ func TestManagedLMStudioConcurrentReady_WaitsForFallbackRebind(t *testing.T) {
 	b.setLMStudioProxy(proxy)
 	b.setErrors(&errorsProcess{peer: NewPeer(NewCodec(errorsClient))})
 
-	requests := make(chan string, 4)
+	requests := make(chan string, 1)
 	go func() {
+		defer close(serverDone)
 		codec := NewCodec(proxyServer)
 		count := 0
 		for {
@@ -373,7 +377,9 @@ func TestManagedLMStudioConcurrentReady_WaitsForFallbackRebind(t *testing.T) {
 				return
 			}
 			count++
-			requests <- msg.Method
+			if count == 1 {
+				requests <- msg.Method
+			}
 			if msg.Method == lmstudioSetPort && count == 1 {
 				assert.NoError(t, codec.RespondError(msg.ID, -32000, "occupied"))
 			} else {
@@ -407,6 +413,11 @@ func TestManagedLMStudioConcurrentReady_WaitsForFallbackRebind(t *testing.T) {
 	_, err := NewCodec(errorsServer).Read()
 	require.NoError(t, err, "read fallback warning")
 	requireGateOpens(t, b.lmstudioPortReady, "the fallback rebind")
+	// The gate belongs to the first reconciliation. Wait for any in-flight
+	// duplicate and detach the proxy before the test closes its pipe.
+	b.engineConfigMu.Lock()
+	b.setLMStudioProxy(nil)
+	b.engineConfigMu.Unlock()
 }
 
 // The whole reconciliation path, driven by a ready notification, when no port
@@ -896,6 +907,13 @@ func TestEngineManagerRespawn_ReconcilesUnknownCustomBackendBeforeRestore(t *tes
 	}()
 	go func() {
 		codec := NewCodec(proxyServer)
+		// A respawn invalidates pending model preparations before port
+		// reconciliation. This notification does not take an RPC response.
+		reset, err := codec.Read()
+		if !assertRPCRead(t, err) {
+			return
+		}
+		assert.Equal(t, modelrequest.Reset, reset.Method)
 		for range 2 {
 			msg, err := codec.Read()
 			if !assertRPCRead(t, err) {

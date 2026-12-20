@@ -128,6 +128,12 @@ func (e *Executor) launchStateLocked(engine string, st *engineState) settings.La
 	rt, bin := st.plat.Runtime, st.binPath
 	result := settings.LaunchState{Engine: engine, ServerPort: rt.Port, EffectivePort: st.port, Running: st.running, Adopted: st.adopted, Format: launchTextFormat}
 	st.mu.Unlock()
+	if engine == "basalt" {
+		if bin == "" {
+			bin = basaltInstallation(st)
+		}
+		return basaltLaunchState(result, basaltUnitName(bin))
+	}
 	command, err := resolveSettingsLaunch(rt, bin, result.ServerPort, st.pathVars(), false)
 	if engine == "llamacpp" {
 		result.ModelSource = modelSource(st.plat.Runtime)
@@ -215,6 +221,14 @@ func (e *Executor) RejectRemoteCORSChange(request settings.Request) error {
 }
 
 func (e *Executor) rejectRemoteCORSChangeLocked(st *engineState, request settings.Request) error {
+	if request.Engine == "basalt" {
+		tokens, err := parseLaunchText(request.Settings.LaunchText)
+		if err != nil {
+			return err
+		}
+		_, _, err = basaltFlags(tokens)
+		return err
+	}
 	policy := st.plat.Runtime.EditableLaunch
 	current, err := launchCORSAssignments(e.launchStateLocked(request.Engine, st).LaunchText, policy)
 	if err != nil {
@@ -267,6 +281,13 @@ func (e *Executor) previewLaunchLocked(st *engineState, request settings.Request
 	if err := e.reservedPortError(request.Settings.ServerPort); err != nil {
 		result.Errors["serverPort"] = err.Error()
 		return result
+	}
+	if request.Engine == "basalt" {
+		preview := previewBasalt(e.launchStateLocked(request.Engine, st), request)
+		if err := e.reservedPortError(preview.Settings.ServerPort); err != nil {
+			preview.Errors["serverPort"] = err.Error()
+		}
+		return preview
 	}
 	rt := st.plat.Runtime
 	policy := rt.EditableLaunch
@@ -436,6 +457,12 @@ func (e *Executor) configureLaunchLocked(ctx context.Context, st *engineState, p
 	wasAwaiting := st.awaitingModel
 	st.mu.Unlock()
 	changed := old.ServerPort != preview.Settings.ServerPort || old.LaunchText != preview.Settings.LaunchText || old.ModelSource != preview.Settings.ModelSource
+	if p.Engine == "basalt" {
+		if !changed {
+			return old, rebind()
+		}
+		return e.configureBasalt(ctx, st, old, preview, rebind)
+	}
 	// Stop before writing the override file. A stop failure returns with the
 	// engine still on its old launch, so persisting first would leave disk on
 	// the new one and the next start would silently adopt a configuration the

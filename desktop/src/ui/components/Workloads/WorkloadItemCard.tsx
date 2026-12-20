@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, memo, type CSSProperties } from 'react'
-import { Card, Flex, Stack, Text } from '@nvidia/foundations-react-core'
+import { useMemo, memo, useState, useEffect, type CSSProperties } from 'react'
+import { EngineDisplayNames } from '@/shared/constants/engines'
+import { Button, Card, Flex, Stack, Text } from '@nvidia/foundations-react-core'
+import { useOverviewUiStore } from '@/ui/stores/overview-ui.store'
 import type { Workload } from '@/shared/types/workloads'
 import { workloadExecutionNodeId } from '@/shared/utils/workloads'
 import { useNodesStore } from '@/ui/stores/nodes.store'
@@ -46,22 +48,61 @@ const formatDate = (timestamp: number) => {
 // and its connection line share one color.
 const CARD_STYLE: CSSProperties & { '--workload-in-flight-color': string } = {
     direction: 'ltr',
-    '--workload-in-flight-color': WORKLOAD_COLOR_MAP.yellow
+    '--workload-in-flight-color': WORKLOAD_COLOR_MAP.teal
 }
 
-function WorkloadItemCard({ workload }: { workload: Workload }) {
+function Elapsed({ workload }: { workload: Workload }) {
+    const [now, setNow] = useState(Date.now)
+    const active = workload.state === 'running' || workload.state === 'queued'
+    useEffect(() => {
+        if (!active) return
+        const timer = window.setInterval(() => setNow(Date.now()), 1000)
+        return () => window.clearInterval(timer)
+    }, [active])
+    const ms = Math.max(
+        0,
+        active
+            ? now - workload.createdAt
+            : (workload.detail?.elapsedMs ??
+                  (workload.completedAt ?? workload.createdAt) - workload.createdAt)
+    )
+    return (
+        <Text kind="body/regular/sm" className="text-subtle-color">
+            {ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' s'}
+        </Text>
+    )
+}
+
+function WorkloadItemCard({ workload, compact }: { workload: Workload; compact?: boolean }) {
+    const detail = workload.detail
+    const attempt = detail?.attempts.at(-1)
+    const engine = attempt?.engine ?? workload.engine
+    const execution = attempt?.node || workloadExecutionNodeId(workload)
+    const openActivity = useOverviewUiStore(s => s.openActivity)
+    const metrics = detail
+        ? [
+              detail.inputTokens !== null ? detail.inputTokens + ' in' : null,
+              detail.outputTokens !== null ? detail.outputTokens + ' out' : null,
+              detail.reasoningTokens !== null ? detail.reasoningTokens + ' reasoning' : null,
+              detail.totalTokens !== null ? detail.totalTokens + ' total' : null,
+              detail.tokensPerSecond !== null ? detail.tokensPerSecond.toFixed(1) + ' tok/s' : null,
+              detail.firstTokenMs !== null ? 'First token ' + detail.firstTokenMs + ' ms' : null
+          ]
+              .filter(Boolean)
+              .join(' · ')
+        : ''
     // Subscribe to only this workload's execution node name. Selecting the whole
     // nodes array re-rendered every job card on any node/metrics update.
     const executionNodeText = useNodesStore(state => {
         const executionNodeId = workloadExecutionNodeId(workload)
         if (!executionNodeId) return ''
-        return state.nodes.get(executionNodeId)?.name ?? ''
+        return state.nodes.get(executionNodeId)?.name ?? executionNodeId
     })
     // Same narrow selector for the origin node (where the request entered the
     // cluster) so the card can show "Requested from <node>".
     const requestedFromNodeText = useNodesStore(state => {
         if (!workload.originatedFrom) return ''
-        return state.nodes.get(workload.originatedFrom)?.name ?? ''
+        return state.nodes.get(workload.originatedFrom)?.name ?? workload.originatedFrom
     })
     const barColor = useMemo(() => getWorkloadColorBar(workload.state), [workload.state])
 
@@ -73,11 +114,7 @@ function WorkloadItemCard({ workload }: { workload: Workload }) {
         switch (state) {
             case 'queued':
                 value = workload.createdAt
-                // "In flight", not "Queued": PAIR runs no queue of its own, and
-                // a job that has not started may be waiting for a node, waiting
-                // in an engine's queue, or already being processed where PAIR
-                // cannot see it.
-                label = 'In flight since'
+                label = 'Queued since'
                 break
             case 'running':
                 value = workload.startedAt ?? 0
@@ -125,6 +162,60 @@ function WorkloadItemCard({ workload }: { workload: Workload }) {
         return result
     }, [workload.state])
 
+    if (compact && (workload.state === 'running' || workload.state === 'queued')) {
+        const waiting = workload.state === 'queued'
+        const target = executionNodeText || 'Pending assignment'
+        return (
+            <Card
+                className={className}
+                density="compact"
+                style={CARD_STYLE}
+                data-workload-id={workload.id}
+                data-workload-origin={workload.originatedFrom ?? ''}
+                attributes={{
+                    CardContent: { className: 'workload-card-content workload-compact' }
+                }}
+            >
+                <button
+                    type="button"
+                    disabled={!execution}
+                    className="block w-full text-left enabled:cursor-pointer"
+                    aria-label={`View activity for ${workload.model} on ${target}`}
+                    onClick={() =>
+                        execution &&
+                        openActivity({
+                            node: execution,
+                            engine,
+                            model: attempt?.model ?? workload.model
+                        })
+                    }
+                    title={`${workload.model} · ${EngineDisplayNames[engine]} · ${target} · ${formatDate(workload.createdAt)}`}
+                >
+                    <Flex align="center" justify="between" gap="2">
+                        <Text kind="body/bold/sm" className="truncate min-w-0">
+                            {workload.model}
+                        </Text>
+                        <Text
+                            kind="body/semibold/sm"
+                            style={{ color: waiting ? barColor : undefined }}
+                        >
+                            {waiting ? 'Queued' : 'Running'}
+                        </Text>
+                    </Flex>
+                    <Flex align="center" justify="between" gap="2">
+                        <Text kind="body/regular/sm" className="truncate min-w-0 text-subtle-color">
+                            {detail?.application ?? 'Local PAIR'} · {EngineDisplayNames[engine]} ·{' '}
+                            {target}
+                        </Text>
+                        <span className="whitespace-nowrap">
+                            <Elapsed workload={workload} />
+                        </span>
+                    </Flex>
+                </button>
+            </Card>
+        )
+    }
+
     return (
         <Card
             className={className}
@@ -137,18 +228,44 @@ function WorkloadItemCard({ workload }: { workload: Workload }) {
             <div className="workload-badge hidden" style={{ backgroundColor: barColor }}></div>
             <Stack gap="0" className="min-w-0">
                 <Flex align="center" gap="2" className="min-w-0">
-                    <EngineIcon type={workload.engine} size={16} />
+                    <EngineIcon type={engine} size={16} />
                     <Text kind="body/bold/sm" className="min-w-0 truncate">
-                        {formatModelDisplayName(workload.model, workload.engine)}
+                        {detail?.application
+                            ? workload.model
+                            : formatModelDisplayName(workload.model, engine)}
                     </Text>
                 </Flex>
 
+                {detail && (
+                    <>
+                        <Flex align="center" justify="between" gap="2">
+                            <Text kind="body/semibold/sm" className="break-all">
+                                {detail.application ?? 'Local PAIR'}
+                            </Text>
+                            <Elapsed workload={workload} />
+                        </Flex>
+                        <Text kind="body/regular/sm" className="break-all">
+                            {EngineDisplayNames[engine]}
+                            {attempt && attempt.model !== workload.model
+                                ? ' · ' + attempt.model
+                                : ''}
+                            {detail.attempts.length > 1
+                                ? ' · ' + detail.attempts.length + ' attempts'
+                                : ''}
+                        </Text>
+                        {metrics && (
+                            <Text kind="body/regular/sm" className="text-subtle-color">
+                                {metrics}
+                            </Text>
+                        )}
+                    </>
+                )}
                 {(requestedFromNodeText || executionNodeText) && (
                     <Stack gap="0" className="mt-1">
                         {requestedFromNodeText && (
                             <Flex align="center" wrap="wrap" gap="1">
                                 <Text kind="body/regular/sm" className="text-subtle-color">
-                                    Requested from
+                                    {detail?.application ? 'Gateway' : 'Requested from'}
                                 </Text>
                                 <Text kind="body/regular/sm" className="text-subtle-color">
                                     {requestedFromNodeText}
@@ -169,6 +286,21 @@ function WorkloadItemCard({ workload }: { workload: Workload }) {
                 )}
                 <Flex align="center" gap="2">
                     {subtext}
+                    {execution && (
+                        <Button
+                            size="small"
+                            kind="tertiary"
+                            onClick={() =>
+                                openActivity({
+                                    node: execution,
+                                    engine,
+                                    model: attempt?.model ?? workload.model
+                                })
+                            }
+                        >
+                            Activity
+                        </Button>
+                    )}
                 </Flex>
                 {workload.error && workload.state === 'failed' && (
                     <Text

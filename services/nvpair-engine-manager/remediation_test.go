@@ -268,11 +268,11 @@ func TestInstall_ReportsChecksumMismatch(t *testing.T) {
 	require.True(t, c.has("engine:install-progress"), "expected an install-progress notification")
 }
 
-func TestHealthFlip_ReportsAndClears(t *testing.T) {
-	var healthy atomic.Bool
-	healthy.Store(true)
+func TestHealthProbe_RequiresThreeConsecutiveFailuresAndClearsOnSuccess(t *testing.T) {
+	var checks atomic.Int32
+	var recovered atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if healthy.Load() {
+		if r.URL.Path != "/live" || recovered.Load() || checks.Add(1) == 3 {
 			w.WriteHeader(http.StatusOK)
 		} else {
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -291,17 +291,19 @@ func TestHealthFlip_ReportsAndClears(t *testing.T) {
 				Start:  [][]string{{fakeEngineBin, "echo", "up"}},
 				Stop:   &StopSpec{Cmd: []string{fakeEngineBin, "echo", "down"}},
 				Ready:  &Probe{HTTP: "http://127.0.0.1:{port}/", Status: 200, TimeoutS: 5},
-				Health: &Probe{HTTP: "http://127.0.0.1:{port}/", Status: 200, IntervalS: 1},
+				Health: &Probe{HTTP: "http://127.0.0.1:{port}/live", Status: http.StatusOK, IntervalS: 1},
 			},
 		}},
 	}
 	ex, _ := capturingExecutor(t, m)
-	t.Cleanup(func() { _ = ex.Stop("d") })
+	t.Cleanup(func() { assert.NoError(t, ex.Stop("d")) })
 	require.NoError(t, ex.Start(context.Background(), "d"), "start")
 
-	healthy.Store(false)
-	waitFor(t, 6*time.Second, func() bool { return hasErr(ex.Errors(), unhealthyID("d")) })
-	healthy.Store(true)
+	// Two misses, one success, then three misses. Only the sixth check
+	// should trigger a warning, and the next success should clear it.
+	waitFor(t, 9*time.Second, func() bool { return hasErr(ex.Errors(), unhealthyID("d")) })
+	assert.Equal(t, int32(6), checks.Load())
+	recovered.Store(true)
 	waitFor(t, 6*time.Second, func() bool { return !hasErr(ex.Errors(), unhealthyID("d")) })
 }
 

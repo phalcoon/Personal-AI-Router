@@ -67,7 +67,7 @@ func newSettingsHarness(t *testing.T) *settingsHarness {
 
 func newSettingsHarnessForEngine(t *testing.T, engine string) *settingsHarness {
 	t.Helper()
-	ports := make([]int, 5)
+	ports := make([]int, 7)
 	releases := make([]func(), len(ports))
 	for i := range ports {
 		ports[i], releases[i] = reserveSettingsPort(t)
@@ -84,6 +84,7 @@ func newSettingsHarnessForEngine(t *testing.T, engine string) *settingsHarness {
 		"lmstudio": {ready: true, port: ports[2]},
 		"llamacpp": {ready: true, port: ports[3]},
 		"vllm":     {ready: true, port: ports[4]},
+		"basalt":   {ready: true, port: ports[5]}, "ikllama": {ready: true, port: ports[6]},
 	}}
 	for _, profile := range engineProxyProfiles {
 		h.b.setEngineProxyHandle(profile, proxy)
@@ -234,6 +235,26 @@ func (h *settingsHarness) request(t *testing.T) settings.Request {
 	s, err := h.b.getEngineSettings(context.Background(), settings.Request{Engine: "ollama"}, "")
 	require.NoError(t, err)
 	return settings.Request{Engine: "ollama", ExpectedRevision: s.Revision, RequestID: settingsID(), Settings: s.Settings}
+}
+
+func TestSettingsCoordinator_PersistsIdleTimeoutWithoutRestarting(t *testing.T) {
+	h := newSettingsHarness(t)
+	for _, minutes := range []int{1, -1, 15} {
+		p := h.request(t)
+		p.Settings.IdleMinutes = minutes
+		preview, err := h.b.previewEngineSettings(t.Context(), p, "")
+		require.NoError(t, err)
+		assert.False(t, preview.Restart)
+		receipt, err := h.b.applyEngineSettings(t.Context(), p, "")
+		require.NoError(t, err)
+		assert.Equal(t, p.ExpectedRevision+1, receipt.Revision)
+		assert.Equal(t, minutes, h.request(t).Settings.IdleMinutes)
+		assert.Zero(t, h.applies.Load())
+	}
+	p := h.request(t)
+	p.Settings.IdleMinutes = -2
+	_, err := h.b.applyEngineSettings(t.Context(), p, "")
+	require.Error(t, err)
 }
 
 func TestSettingsCoordinator_PreservesModelSourceAcrossWorkerAndJournal(t *testing.T) {

@@ -23,6 +23,29 @@ import (
 	"nvpair-shared/clustertrust"
 )
 
+func TestGatewayMigration_HeartbeatOnlyReplaysFinalPlacement(t *testing.T) {
+	m := NewManager(NewCodec(codecNop{}), 0, "gateway", t.TempDir())
+	w := Workload{ID: "0123456789abcdef0123456789abcdef", RunID: "run", OriginatedFrom: "gateway", Model: "shared", Engine: "basalt", ScheduledOn: "a", State: StateQueued}
+	send := func(method string) {
+		t.Helper()
+		data, err := json.Marshal(lifecycleParams{WorkloadInfo: &w})
+		require.NoError(t, err)
+		m.handleLocalLifecycle(&Message{Method: method, Params: data})
+	}
+	send(MethodSubmitted)
+	w.Engine, w.ScheduledOn, w.State = "lmstudio", "b", StateRunning
+	send(MethodStarted)
+	require.Len(t, m.activeSnapshot(), 1)
+	w.State = StateCompleted
+	send(MethodCompleted)
+	w.Engine, w.ScheduledOn, w.State = "basalt", "a", StateQueued
+	send(MethodSubmitted)
+	snapshot := m.activeSnapshot()
+	require.Len(t, snapshot, 1)
+	assert.True(t, snapshot[0].terminal)
+	assert.Equal(t, MethodCompleted, snapshot[0].method)
+}
+
 // codecNop is a throwaway io.ReadWriter for a Manager whose broker side is
 // never exercised.
 type codecNop struct{}

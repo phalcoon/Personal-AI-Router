@@ -52,7 +52,11 @@ func (s *Store) Load() error {
 
 	s.mu.Lock()
 	for _, info := range infos {
-		in, ok := ParseIncoming(info)
+		clean, ok := metadataOnly(info)
+		if !ok {
+			continue
+		}
+		in, ok := ParseIncoming(clean)
 		if !ok {
 			continue
 		}
@@ -73,6 +77,8 @@ func (s *Store) Load() error {
 // the last write. On write failure the dirty flag is restored so a later flush
 // retries.
 func (s *Store) Flush() error {
+	s.diskMu.Lock()
+	defer s.diskMu.Unlock()
 	if s.path == "" {
 		return nil
 	}
@@ -100,6 +106,8 @@ func (s *Store) Flush() error {
 // fresh primary, giving periodic rollovers so a single corrupt/oversized file
 // can't wipe all history. Independent of the dirty flag.
 func (s *Store) Checkpoint() error {
+	s.diskMu.Lock()
+	defer s.diskMu.Unlock()
 	if s.path == "" {
 		return nil
 	}
@@ -165,9 +173,11 @@ func (s *Store) historyInfosLocked() []json.RawMessage {
 	slices.SortFunc(recs, func(a, b Record) int {
 		return cmp.Compare(completionOrder(a), completionOrder(b))
 	})
-	out := make([]json.RawMessage, len(recs))
-	for i, r := range recs {
-		out[i] = r.Info
+	out := make([]json.RawMessage, 0, len(recs))
+	for _, r := range recs {
+		if clean, ok := metadataOnly(r.Info); ok {
+			out = append(out, clean)
+		}
 	}
 	return out
 }

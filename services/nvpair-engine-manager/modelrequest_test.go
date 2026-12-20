@@ -129,6 +129,27 @@ func TestPrepareRequestedModel_LoadsACachedModelWhileAwaitingSelection(t *testin
 	assert.Equal(t, []string{"org/first"}, models.LoadedByEngine["fake"])
 }
 
+func TestIdleUnload_KeepsCachedModelRoutableAndReloadsOnRequest(t *testing.T) {
+	e := requestedModelExecutor(t)
+	manifest, ok := e.reg.Get("fake")
+	require.True(t, ok)
+	manifest.Actions["unload_model"] = Action{StopEngine: true}
+	require.NoError(t, e.Start(t.Context(), "fake"))
+	_, err := e.prepareRequestedModel(t.Context(), "fake", "org/first")
+	require.NoError(t, err)
+	require.NoError(t, e.unloadIdleModel(t.Context(), "fake", "org/second"))
+	require.True(t, mustStatus(t, e).Running)
+	require.NoError(t, e.unloadIdleModel(t.Context(), "fake", "org/first"))
+	require.True(t, mustStatus(t, e).AwaitingModel)
+	require.False(t, mustStatus(t, e).Running)
+	models := e.ModelsResult(t.Context())
+	assert.Empty(t, models.LoadedByEngine["fake"])
+	assert.Contains(t, models.ByEngine["fake"], "org/first")
+	_, err = e.prepareRequestedModel(t.Context(), "fake", "org/first")
+	require.NoError(t, err)
+	assert.True(t, mustStatus(t, e).Running)
+}
+
 func TestPrepareRequestedModel_SwitchesToTheRequestedCachedModel(t *testing.T) {
 	e := requestedModelExecutor(t)
 	require.NoError(t, e.Start(t.Context(), "fake"))

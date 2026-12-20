@@ -101,7 +101,7 @@ describe.each(EngineTypes)('%s model visibility', engineType => {
             )
 
             expect(html).toContain('No model/weight files downloaded')
-            expect(html).toContain('Add model')
+            expect(html.includes('Add model')).toBe(engineType !== 'ik-llama')
             expect(html).not.toContain('Start engine to see models')
         }
     )
@@ -121,7 +121,7 @@ describe.each(EngineTypes)('%s model visibility', engineType => {
 
             expect(html).toContain(cachedModel().name)
             expect(html).toContain('actions')
-            expect(html).toContain('Add model')
+            expect(html.includes('Add model')).toBe(engineType !== 'ik-llama')
             expect(html).not.toContain('Start engine to see models')
             expect(html).not.toContain('No model/weight files downloaded')
         }

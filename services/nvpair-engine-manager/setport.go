@@ -227,6 +227,10 @@ func writeJSONAtomic(path string, v any) error {
 	if err != nil {
 		return err
 	}
+	return writeOverrideBytes(path, data)
+}
+
+func writeOverrideBytes(path string, data []byte) error {
 	file, err := os.CreateTemp(filepath.Dir(path), ".override-*.tmp")
 	if err != nil {
 		return fmt.Errorf("create override: %w", err)

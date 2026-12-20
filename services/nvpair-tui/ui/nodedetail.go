@@ -1900,6 +1900,10 @@ func (d *nodeDetail) deleteSelectedModel() tea.Cmd {
 		d.status.error("%s did not report which engine serves %s", d.node.name, row.model)
 		return nil
 	}
+	if modelWires[row.engine]["delete"] == nil {
+		d.status.error("model deletion is managed outside PAIR for %s", row.engine)
+		return nil
+	}
 	target := *row
 	return d.arm(fmt.Sprintf("delete %s from %s?", target.model, d.engineLabel(target.engine)), func() tea.Cmd {
 		d.status.busy("delete %s...", target.model)
@@ -1926,11 +1930,14 @@ func (d *nodeDetail) uninstallEngine(engine *engineStatus) tea.Cmd {
 // Hugging Face cache) can be chosen stopped when it is highlighted, as the
 // desktop app allows.
 func (d *nodeDetail) pullTargetEngine() string {
+	if e := d.selectedEngine(); e != nil && modelWires[e.Engine]["pull"] == nil {
+		return ""
+	}
 	if e := d.selectedEngine(); e != nil && (e.Running || e.Installed && pullsWhileStopped[e.Engine]) {
 		return e.Engine
 	}
 	for _, e := range d.engines {
-		if e.Running {
+		if e.Running && modelWires[e.Engine]["pull"] != nil {
 			return e.Engine
 		}
 	}

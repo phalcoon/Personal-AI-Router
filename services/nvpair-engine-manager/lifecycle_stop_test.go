@@ -344,7 +344,8 @@ func TestCommandStopFailure_RestartsHealthMonitoring(t *testing.T) {
 
 	require.Error(t, ex.Stop("command"), "expected the live endpoint to reject the stop")
 	srv.Close()
-	deadline := time.Now().Add(3 * time.Second)
+	// Allow three one-second probe intervals plus scheduling margin.
+	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		if status := ex.snapshot("command", st); status.Running && !status.Healthy {
 			return

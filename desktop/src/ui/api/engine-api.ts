@@ -94,13 +94,15 @@ function fireCommand(transport: ServiceTransport, payload: EngineCommandPayload)
     // resuming normally needs no intervention. This covers onboarding and Retry
     // as well as both engine switches.
     if (
-        payload.engineType === 'vllm' &&
+        (payload.engineType === 'vllm' || payload.engineType === 'ik-llama') &&
         (payload.command === 'install' ||
             (payload.command === 'toggle' &&
-                useEngineStatusStore.getState().statusByNode.get(payload.nodeId)?.get('vllm')
-                    ?.processStatus === 'stopped'))
+                useEngineStatusStore
+                    .getState()
+                    .statusByNode.get(payload.nodeId)
+                    ?.get(payload.engineType)?.processStatus === 'stopped'))
     ) {
-        useOverviewUiStore.getState().requestModelSelection(payload.nodeId)
+        useOverviewUiStore.getState().requestModelSelection(payload.nodeId, payload.engineType)
     }
     // Optimistically flip the clicked control to a "working"/disabled state so
     // the user gets immediate feedback even when the backend push lags (esp.

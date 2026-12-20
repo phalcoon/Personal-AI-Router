@@ -26,6 +26,7 @@
 - ⚠️ nvpair-engine-manager → engine:preview-launch
 - ⚠️ nvpair-engine-manager → engine:remote-apply-settings
 - ⚠️ nvpair-engine-manager → engine:remote-check-updates
+- ⚠️ nvpair-engine-manager → engine:remote-gateway-settings
 - ⚠️ nvpair-engine-manager → engine:remote-get-settings
 - ⚠️ nvpair-engine-manager → engine:remote-preview-settings
 - ⚠️ nvpair-engine-manager → engine:restart
@@ -43,12 +44,15 @@
 - ⚠️ nvpair-node-settings → settings/set-engine-allow-lan-bind
 - ⚠️ nvpair-node-settings → settings/set-force-ports
 - ⚠️ nvpair-proxy → facade/enable
+- ⚠️ nvpair-proxy → gateway/benchmarks
+- ⚠️ nvpair-proxy → gateway/update
 - ⚠️ nvpair-proxy → node/selected
 - ⚠️ nvpair-proxy → node/set-local-backend
 - ⚠️ nvpair-proxy → node/set-local-models
 - ⚠️ nvpair-ui-broker → discovery:unsubscribe
 - ⚠️ nvpair-ui-broker → engine:check-updates
 - ⚠️ nvpair-ui-broker → engine:configure-launch
+- ⚠️ nvpair-ui-broker → engine:remote-gateway-settings
 - ⚠️ nvpair-ui-broker → engine:restart
 - ⚠️ nvpair-ui-broker → engine:set-port
 - ⚠️ nvpair-ui-broker → engine:set-reserved-port
@@ -119,6 +123,7 @@
 | `engine:remote-check-updates` | request (we call) | ⚠️ not called |
 | `engine:remote-delete-model` | request (we call) | ✅ yes |
 | `engine:remote-dismiss-update-notice` | request (we call) | ✅ yes |
+| `engine:remote-gateway-settings` | request (we call) | ⚠️ not called |
 | `engine:remote-get-installed` | request (we call) | ✅ yes |
 | `engine:remote-get-settings` | request (we call) | ⚠️ not called |
 | `engine:remote-install` | request (we call) | ✅ yes |
@@ -229,6 +234,8 @@
 | `proxy/request-started` | notification (we consume) | ➖ ignored |
 | `ready` | notification (we consume) | ✅ yes |
 | `facade/enable` | request (we call) | ⚠️ not called |
+| `gateway/benchmarks` | request (we call) | ⚠️ not called |
+| `gateway/update` | request (we call) | ⚠️ not called |
 | `node/add-manual` | request (we call) | ✅ yes |
 | `node/remove-manual` | request (we call) | ✅ yes |
 | `node/select` | request (we call) | ✅ yes |
@@ -278,6 +285,7 @@
 | `errors:clear` | notification (we consume) | ✅ yes |
 | `errors:report` | notification (we consume) | ✅ yes |
 | `errors:update` | notification (we consume) | ✅ yes |
+| `workloads:remove` | notification (we consume) | ✅ yes |
 | `workloads:upsert` | notification (we consume) | ✅ yes |
 | `connection/cluster-auto-sync` | request (we call) | ➖ ignored |
 | `connection/cluster-identity` | request (we call) | ✅ yes |
@@ -291,6 +299,7 @@
 | `engine:get-settings` | request (we call) | ✅ yes |
 | `engine:install` | request (we call) | ✅ yes |
 | `engine:preview-settings` | request (we call) | ✅ yes |
+| `engine:remote-gateway-settings` | request (we call) | ⚠️ not called |
 | `engine:restart` | request (we call) | ⚠️ not called |
 | `engine:set-port` | request (we call) | ⚠️ not called |
 | `engine:set-reserved-port` | request (we call) | ⚠️ not called |
@@ -301,6 +310,7 @@
 | `engine:unsubscribe` | request (we call) | ⚠️ not called |
 | `engine:update` | request (we call) | ✅ yes |
 | `errors:get-initial` | request (we call) | ✅ yes |
+| `gateway:manage` | request (we call) | ✅ yes |
 | `internal:set-reserved-port` | request (we call) | ⚠️ not called |
 | `node/add` | request (we call) | ✅ yes |
 | `node/discovered` | request (we call) | ✅ yes |
@@ -310,17 +320,11 @@
 | `nodes/list` | request (we call) | ✅ yes |
 | `ready` | request (we call) | ✅ yes |
 | `workloads:get-initial` | request (we call) | ✅ yes |
-| `workloads:remove` | request (we call) | ✅ yes |
 | `workloads:subscribe` | request (we call) | ✅ yes |
 | `workloads:unsubscribe` | request (we call) | ⚠️ not called |
 
 **Dynamic / unresolved notify sites (verify by hand — `npm run service-contracts` prints the line numbers):**
-- `method (var)  (broker.go, 5 sites)`
-- `method (var)  (clustermanager.go)`
-- `method (var)  (errors.go)`
 - `target (var)  (modelrequest.go)`
-- `method (var)  (proxy.go, 2 sites)`
-- `method (var)  (rpcworker.go, 2 sites)`
 
 ## nvpair-workload-manager
 

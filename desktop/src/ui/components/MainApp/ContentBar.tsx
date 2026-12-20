@@ -14,11 +14,14 @@ interface ContentBarProps {
 
 const TAB_ITEMS = [
     { value: 'overview', children: 'Overview' },
+    { value: 'activity', children: 'Activity' },
+    { value: 'usage', children: 'Usage' },
+    { value: 'benchmarks', children: 'Benchmarks' },
     { value: 'settings', children: 'Settings' }
 ]
 
 function isOverviewTab(value: string): value is OverviewTab {
-    return value === 'overview' || value === 'settings'
+    return TAB_ITEMS.some(item => item.value === value)
 }
 
 function ContentBar({ setAddNodeModalOpen, setEndPointModalOpen }: ContentBarProps) {
@@ -28,7 +31,7 @@ function ContentBar({ setAddNodeModalOpen, setEndPointModalOpen }: ContentBarPro
     return (
         <div className="px-2">
             <Panel className="pair-paper py-3" density="compact" elevation="high">
-                <Flex align="center" justify="between" gap="2">
+                <Flex align="center" justify="between" wrap="wrap" gap="2">
                     <Tabs
                         value={activeTab}
                         onValueChange={value => {

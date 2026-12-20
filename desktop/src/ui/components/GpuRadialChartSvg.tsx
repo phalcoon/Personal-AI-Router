@@ -52,31 +52,32 @@ export default function GpuRadialChartSvg({
     useEffect(() => {
         const targets = metrics.map(m => m.value)
         const curr = currentRef.current
+        if (curr.length === targets.length && targets.every((value, i) => value === curr[i])) return
         while (curr.length < targets.length) curr.push(targets[curr.length])
         curr.length = targets.length
 
         let cancelled = false
-        let rafId: number | undefined
+        let timer: number | undefined
         const tick = () => {
             if (cancelled) return
             let settled = true
             for (let i = 0; i < curr.length; i++) {
                 const diff = targets[i] - curr[i]
                 if (Math.abs(diff) > 0.5) {
-                    curr[i] += diff * 0.3
+                    curr[i] += diff * 0.6
                     settled = false
                 } else {
                     curr[i] = targets[i]
                 }
             }
             setAnimatedValues([...curr])
-            if (!settled) rafId = requestAnimationFrame(tick)
+            if (!settled) timer = window.setTimeout(tick, 42)
         }
 
-        rafId = requestAnimationFrame(tick)
+        tick()
         return () => {
             cancelled = true
-            if (rafId !== undefined) cancelAnimationFrame(rafId)
+            window.clearTimeout(timer)
         }
     }, [metrics])
 

@@ -12,6 +12,54 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestGatewayMigration_ReconcilesLateQueueAndRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.json")
+	s := New().WithPersistence(path)
+	now := time.Now().UnixMilli()
+	event := func(engine, node, state string, seq int64) Incoming {
+		t.Helper()
+		data, err := json.Marshal(map[string]any{"id": "0123456789abcdef0123456789abcdef", "runId": "run", "originatedFrom": "gateway", "model": "shared", "engine": engine, "scheduledOn": node, "state": state, "seq": seq, "createdAt": now - 7200000, "completedAt": now})
+		require.NoError(t, err)
+		in, ok := ParseIncoming(data)
+		require.True(t, ok)
+		return in
+	}
+	first := event("basalt", "a", "queued", 1)
+	require.True(t, s.Apply(first))
+	require.True(t, s.Apply(event("lmstudio", "b", "queued", 2)))
+	require.False(t, s.Apply(first))
+	require.Len(t, s.ActiveSnapshot(), 1)
+	require.True(t, s.Apply(event("basalt", "b", "queued", 3)))
+	require.True(t, s.Apply(event("lmstudio", "b", "running", 4)))
+	require.Len(t, s.ActiveSnapshot(), 1)
+	require.True(t, s.Apply(event("lmstudio", "b", "completed", 5)))
+	require.False(t, s.Apply(first))
+	require.Empty(t, s.ActiveSnapshot())
+	require.Equal(t, 1, s.Len())
+	require.NoError(t, s.Flush())
+	restarted := New().WithPersistence(path)
+	require.NoError(t, restarted.Load())
+	require.False(t, restarted.Apply(first))
+	require.Empty(t, restarted.ActiveSnapshot())
+	require.Equal(t, 1, restarted.Len())
+}
+
+func TestGatewayMigration_PreservesOtherActiveJobs(t *testing.T) {
+	s := New()
+	const id = "0123456789abcdef0123456789abcdef"
+	for _, in := range []Incoming{
+		{Origin: "a", ID: id, RunID: "one", Engine: "basalt", State: "queued"},
+		{Origin: "b", ID: id, RunID: "one", Engine: "basalt", State: "running"},
+		{Origin: "a", ID: id, RunID: "two", Engine: "basalt", State: "queued"},
+		{Origin: "a", ID: "1", RunID: "one", Engine: "basalt", State: "running"},
+		{Origin: "a", ID: "1", RunID: "one", Engine: "lmstudio", State: "queued"},
+	} {
+		require.True(t, s.Apply(in))
+	}
+	require.True(t, s.Apply(Incoming{Origin: "a", ID: id, RunID: "one", Engine: "lmstudio", State: "cancelled"}))
+	require.Len(t, s.ActiveSnapshot(), 4)
+}
+
 // mkIn builds an Incoming with a realistic full-fidelity Info payload.
 func mkIn(t *testing.T, id, origin, state, scheduledOn string, createdAt int64) Incoming {
 	t.Helper()

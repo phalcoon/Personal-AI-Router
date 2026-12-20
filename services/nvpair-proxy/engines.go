@@ -181,6 +181,8 @@ func buildProfiles() []engineProfile {
 	lmstudio, _ := engines.ByName("lmstudio")
 	llamacpp, _ := engines.ByName("llamacpp")
 	vllm, _ := engines.ByName("vllm")
+	basalt, _ := engines.ByName(engines.NameBasalt)
+	ik, _ := engines.ByName(engines.NameIKLlama)
 	ollamaRoutes := slices.Concat(ollamaBaseRoutes, openAIInferenceRoutes, anthropicInferenceRoutes)
 	lmStudioRoutes := slices.Concat(lmStudioBaseRoutes, openAIInferenceRoutes, anthropicInferenceRoutes)
 	llamaCPPRoutes := slices.Concat(llamaCPPBaseRoutes, openAIInferenceRoutes)
@@ -218,6 +220,12 @@ func buildProfiles() []engineProfile {
 			Routes:                vllmRoutes,
 			ModelNaming:           exactID,
 			ReservedPersistedPort: 8001,
+		},
+		{Engine: basalt, StandalonePort: basalt.FacadePort, ReservedPersistedPort: basalt.EnginePortBase, ModelNaming: exactID,
+			Routes: slices.Concat(vllmBaseRoutes, openAIInferenceRoutes, anthropicInferenceRoutes, []route{{Path: "/v1/messages/count_tokens", Role: roleInferencePOST}}),
+		},
+		{Engine: ik, StandalonePort: ik.FacadePort, ReservedPersistedPort: ik.EnginePortBase, ModelNaming: exactID,
+			Routes: slices.Concat(vllmBaseRoutes, openAIInferenceRoutes, []route{{Path: "/completion", Role: roleInferencePOST}}),
 		},
 	}
 }

@@ -16,7 +16,7 @@ import type { LogEntry, LogPage } from '@/shared/types/log'
 import type { NodeItemMetrics } from '@/shared/types/metrics'
 import type { NodeItem } from '@/shared/types/nodes'
 import type { ServiceError, ServiceErrorAction, ServiceErrorSeverity } from '@/shared/types/errors'
-import type { Workload, WorkloadState } from '@/shared/types/workloads'
+import type { Workload, WorkloadState, JobDetail } from '@/shared/types/workloads'
 import type { ClusterNode, Invite, NodeIdentityVerification } from '@/shared/types/cluster'
 import type { WsInvokeResponse } from '@/shared/types/ws-channels'
 import { MODULAR_ENGINE_LIFECYCLE_CALL_TIMEOUT_MS } from '@/shared/constants/modular-runtime'
@@ -231,7 +231,9 @@ function emptyEngines(): Record<ProxyEngine, EnginePresence> {
         ollama: emptyPresence(),
         'lm-studio': emptyPresence(),
         'llama-cpp': emptyPresence(),
-        vllm: emptyPresence()
+        vllm: emptyPresence(),
+        basalt: emptyPresence(),
+        'ik-llama': emptyPresence()
     }
 }
 
@@ -424,6 +426,42 @@ function isWorkloadState(value: string): value is WorkloadState {
     return WORKLOAD_STATE_SET.has(value)
 }
 
+// Keep network addresses and credential identifiers out of renderer state.
+function parseJobDetail(value: JsonValue | undefined): JobDetail | undefined {
+    const detail = objectValue(value)
+    if (!detail || !stringValue(detail.requestId)) return undefined
+    const attempts: JobDetail['attempts'] = []
+    if (Array.isArray(detail.attempts)) {
+        for (const item of detail.attempts) {
+            const a = objectValue(item)
+            if (!a) continue
+            const engine = engineTypeFromManagerName(stringValue(a.engine))
+            if (engine)
+                attempts.push({
+                    engine,
+                    model: stringValue(a.model),
+                    node: stringValue(a.node),
+                    outcome: stringValue(a.outcome),
+                    http: nullableNumberValue(a.http)
+                })
+        }
+    }
+    return {
+        requestId: stringValue(detail.requestId),
+        application: nullableStringValue(detail.application),
+        elapsedMs: numberValue(detail.elapsedMs),
+        firstByteMs: nullableNumberValue(detail.firstByteMs),
+        firstTokenMs: nullableNumberValue(detail.firstTokenMs),
+        firstOutputMs: nullableNumberValue(detail.firstOutputMs),
+        inputTokens: nullableNumberValue(detail.inputTokens),
+        outputTokens: nullableNumberValue(detail.outputTokens),
+        totalTokens: nullableNumberValue(detail.totalTokens),
+        reasoningTokens: nullableNumberValue(detail.reasoningTokens),
+        tokensPerSecond: nullableNumberValue(detail.tokensPerSecond),
+        attempts
+    }
+}
+
 /** Parse a workload-manager `params.workloadInfo` into a typed Workload. */
 function parseWorkload(value: JsonValue | undefined): Workload | null {
     const obj = objectValue(value)
@@ -451,6 +489,8 @@ function parseWorkload(value: JsonValue | undefined): Workload | null {
         requesterId: nullableStringValue(obj.requesterId)
     }
     const scheduledOn = nullableStringValue(obj.scheduledOn)
+    const detail = parseJobDetail(obj.detail)
+    if (detail) workload.detail = detail
     if (scheduledOn) workload.scheduledOn = scheduledOn
     return workload
 }
@@ -1000,7 +1040,9 @@ class ModularBridgeState {
         ollama: 0,
         'lm-studio': 0,
         'llama-cpp': 0,
-        vllm: 0
+        vllm: 0,
+        basalt: 0,
+        'ik-llama': 0
     }
     private selfId: string | null = null
     private engineUpdates = new Map<string, EngineUpdateAvailable>()

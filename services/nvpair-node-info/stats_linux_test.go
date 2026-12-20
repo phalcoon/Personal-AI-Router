@@ -55,27 +55,13 @@ func TestCPUUtilization_ComputesUsageBetweenSamples(t *testing.T) {
 	test("no elapsed jiffies -> 0", valid(100, 200), valid(100, 200), 0)
 }
 
-// TestInitialMemorySnapshot verifies that startup publishes a usable memory
-// sample before the first ticker event while preserving omission semantics
-// when /proc/meminfo cannot be read.
-func TestMemorySnapshot_ReportsInitialSystemUsage(t *testing.T) {
-	test := func(name string, used uint64, ok bool, wantUsed uint64) {
-		t.Run(name, func(t *testing.T) {
-			snap := initialMemorySnapshot(func() (uint64, bool) { return used, ok })
-			require.Equal(t, wantUsed, snap.MemUsedBytes)
-		})
-	}
-	test("successful startup read", 48<<30, true, 48<<30)
-	test("failed startup read remains unknown", 123, false, 0)
-}
-
 // TestParseMeminfoUsed pins the MemTotal-MemAvailable computation, the
 // MemFree fallback for pre-3.14 kernels, the kB->bytes conversion, and the
 // failure cases (missing total, underflow).
 func TestParseMeminfoUsed_ComputesUsedMemoryFromAvailableMemory(t *testing.T) {
 	test := func(name, in string, wantUsed uint64, wantOK bool) {
 		t.Run(name, func(t *testing.T) {
-			used, ok := parseMeminfoUsed(in)
+			used, ok := procUsed(memoryFields([]byte(in), 1024))
 			require.Equal(t, wantOK, ok)
 			if ok {
 				require.Equal(t, wantUsed, used)

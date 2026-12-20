@@ -177,8 +177,10 @@ func TestWorkloadRelay_SuppressesOutOfOrderStateUpdates(t *testing.T) {
 	peer := fx.clientAsPeer(t)
 	// Same (originatedFrom, id, createdAt) — one workload, two lifecycle events,
 	// delivered terminal-first (the inversion the network can produce).
-	const failedEvent = `{"jsonrpc":"2.0","method":"workload:errored","params":{"workloadInfo":{"id":"ooo-1","model":"m","engine":"ollama","state":"failed","originatedFrom":"peer-ooo","scheduledOn":"peer-ooo","createdAt":1716998400000,"startedAt":1716998400000,"completedAt":1716998400500,"error":"upstream returned HTTP 400","requesterId":null}}}`
-	const runningEvent = `{"jsonrpc":"2.0","method":"workload:started","params":{"workloadInfo":{"id":"ooo-1","model":"m","engine":"ollama","state":"running","originatedFrom":"peer-ooo","scheduledOn":"peer-ooo","createdAt":1716998400000,"startedAt":1716998400000,"completedAt":null,"error":null,"requesterId":null}}}`
+	// Keep the terminal inside the retention window and both events in one generation.
+	started := time.Now().Add(-time.Second).UnixMilli()
+	failedEvent := fmt.Sprintf(`{"jsonrpc":"2.0","method":"workload:errored","params":{"workloadInfo":{"id":"ooo-1","model":"m","engine":"ollama","state":"failed","originatedFrom":"peer-ooo","scheduledOn":"peer-ooo","createdAt":%[1]d,"startedAt":%[1]d,"completedAt":%[2]d,"error":"upstream returned HTTP 400","requesterId":null}}}`, started, started+500)
+	runningEvent := fmt.Sprintf(`{"jsonrpc":"2.0","method":"workload:started","params":{"workloadInfo":{"id":"ooo-1","model":"m","engine":"ollama","state":"running","originatedFrom":"peer-ooo","scheduledOn":"peer-ooo","createdAt":%[1]d,"startedAt":%[1]d,"completedAt":null,"error":null,"requesterId":null}}}`, started)
 
 	postPeerEvent(t, peer, endpoint, failedEvent, 15*time.Second)
 	failed := waitForWorkloadEvent(t, msgs, "workloads:upsert", "ooo-1", 10*time.Second)

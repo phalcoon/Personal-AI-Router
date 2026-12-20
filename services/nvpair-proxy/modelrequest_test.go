@@ -724,7 +724,7 @@ func TestAvailableModelList_EnabledEmptyCacheReturnsAnEmptyList(t *testing.T) {
 	assert.Empty(t, writer.requests)
 }
 
-func modelRequestCluster(t *testing.T) (*facade, string, *modelPreparationWriter) {
+func pairedModelDirs(t *testing.T) (string, string) {
 	t.Helper()
 	callerDir, servingDir := t.TempDir(), t.TempDir()
 	clustertrusttest.Join(t, callerDir, "cluster", "e06b1ef9-9e59-43e7-8658-49a60a74e7f7")
@@ -740,15 +740,27 @@ func modelRequestCluster(t *testing.T) (*facade, string, *modelPreparationWriter
 	}
 	pin(callerDir, servingDir, "f8beb748-b1a9-4e7e-8c03-ecb90e2e7da2")
 	pin(servingDir, callerDir, "e06b1ef9-9e59-43e7-8658-49a60a74e7f7")
+	return callerDir, servingDir
+}
+
+func modelRequestCluster(t *testing.T) (*facade, string, *modelPreparationWriter) {
+	t.Helper()
+	callerDir, servingDir := pairedModelDirs(t)
 	native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			_, err := io.WriteString(w, `{"data":[{"id":"org/requested-model","supported_reasoning_levels":["low","high"]}]}`)
+			assert.NoError(t, err)
+			return
+		}
 		var request struct {
-			Model string `json:"model"`
+			Model  string `json:"model"`
+			Effort string `json:"reasoning_effort,omitempty"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&request); !assert.NoError(t, err) {
 			return
 		}
 		assert.Equal(t, "org/requested-model", request.Model)
-		assert.NoError(t, json.NewEncoder(w).Encode(map[string]string{"model": request.Model}))
+		assert.NoError(t, json.NewEncoder(w).Encode(request))
 	}))
 	t.Cleanup(native.Close)
 	serving, preparations := modelRequestFacade(t, native.URL, "")
@@ -765,6 +777,40 @@ func modelRequestCluster(t *testing.T) (*facade, string, *modelPreparationWriter
 	node.Models = []string{"org/requested-model"}
 	caller.discovery.SetSubscribed([]Node{node})
 	return caller, ingress.URL, preparations
+}
+
+func TestPairedRequest_SurvivesTemporaryDiscoveryWithdrawal(t *testing.T) {
+	setForTest(t, &targetWatchInterval, 10*time.Millisecond)
+	caller, _, preparations := modelRequestCluster(t)
+	preparations.beforeReply = func() error {
+		_, _, removed := caller.discovery.SetSubscribed(nil)
+		// Keep the live mTLS request open across multiple watcher ticks.
+		time.Sleep(100 * time.Millisecond)
+		caller.discovery.SetSubscribed(removed)
+		return nil
+	}
+	request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"org/requested-model","messages":[]}`))
+	request.Header.Set("Content-Type", "application/json")
+	request.RemoteAddr = "127.0.0.1:40000"
+	recorder := httptest.NewRecorder()
+
+	caller.handlePlain(recorder, request)
+
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	assert.Len(t, preparations.requests, 1)
+}
+
+func TestClusterIngress_MapsEffortOnTheServingNode(t *testing.T) {
+	caller, _, _ := modelRequestCluster(t)
+	request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"org/requested-model","reasoning_effort":"medium","messages":[]}`))
+	request.Header.Set("Content-Type", "application/json")
+	request.RemoteAddr = "127.0.0.1:40000"
+	recorder := httptest.NewRecorder()
+
+	caller.handlePlain(recorder, request)
+
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	assert.JSONEq(t, `{"model":"org/requested-model","reasoning_effort":"high"}`, recorder.Body.String())
 }
 
 func TestClusterIngress_PreparesTheRequestedModelOnTheServingNode(t *testing.T) {

@@ -26,7 +26,7 @@ type updateNoticeStreamEvent struct {
 }
 
 func (s *controlServer) settingsRoutes(mux *http.ServeMux) {
-	for _, method := range []string{"get", "preview", "apply"} {
+	for _, method := range []string{"get", "preview", "apply", "gateway"} {
 		mux.HandleFunc(settingsPath+method, s.requirePinCaller(func(w http.ResponseWriter, r *http.Request, caller string) {
 			if r.Method != http.MethodPost {
 				http.Error(w, "method not allowed", 405)
@@ -45,7 +45,11 @@ func (s *controlServer) settingsRoutes(mux *http.ServeMux) {
 			}
 			// A peer can only address this target node, never forward another hop.
 			p.NodeID = ""
-			if method != "get" {
+			if (method == "gateway") != (p.Gateway != nil) {
+				http.Error(w, "invalid gateway request", http.StatusBadRequest)
+				return
+			}
+			if method != "get" && method != "gateway" {
 				if err := s.exec.RejectRemoteCORSChange(p); err != nil {
 					http.Error(w, err.Error(), 403)
 					return

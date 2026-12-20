@@ -5,6 +5,112 @@ SPDX-License-Identifier: Apache-2.0
 
 # Microservice: Engine Proxy (`nvpair-proxy`)
 
+## Managed client listener
+
+The broker supplies local listener settings and a bounded policy lease through
+private `gateway/update` messages. Both HTTP and HTTPS require application
+authentication and enforce model permissions on discovery and inference.
+The listener exposes no management methods. See
+[gateway administration](../../docs/client-gateway-phase-2.md).
+
+The [unified catalog](../../docs/client-gateway-phase-3.md) resolves both
+`GET /v1/models` and inference against the same authorized public names.
+Only attributed inventories from eligible candidates participate. A missing
+inventory and a successful empty list have distinct wire representations.
+
+For managed inference the [gateway routing plan](../../docs/client-gateway-phase-4.md)
+orders eligible engines before node scheduling. It spends one shared dispatch
+budget across engines, checks current grants before retries and translates
+public model names for JSON and SSE. Direct engine listeners retain their
+existing retry rounds.
+
+Managed inference compares compatible, benchmarked members using the same
+estimated completion time on every gateway, including on retries. Queue
+delay includes live slots and in-flight reservations. Add the measured cold
+or warm first-token latency and expected decode time at the measured rate.
+For profiles with a measured promptTokensPerSecond, add the time to process
+the estimated input beyond promptTokens.median, already included in first-token
+latency. Estimate once from decoded input, messages, instructions and tools.
+The estimate accounts for neither prefix cache hits nor image tokenization.
+Only numeric estimates enter reservations. Include reserved prefill work
+when estimating the time to clear occupied slots.
+Engine order breaks ties and provides a fallback for unprofiled routes.
+CPU and GPU utilization are not admission cutoffs. A model already in memory
+needs no second allocation. A full engine can win if its queue will clear
+sooner than a competing model can load and finish.
+
+### Automatic profiling
+
+Every ten seconds the serving proxy checks its enabled loopback engines
+for resident language models. Downloading a file alone never starts a load.
+On idle nodes the worker sends three short and long synthetic chat pairs
+directly to the local backend. It uses median first-token latency, generation
+rate and incremental seconds per prompt token. With two through eight
+reported slots it also measures a simultaneous batch. A foreground admission
+cancels the active probes. The worker checks residency between samples,
+retries failures after a minute and does not initiate an unload.
+
+Each node stores aggregate measurements and a configuration digest in
+`benchmarks/automatic-v1.json`. The digest covers reported model size,
+quantization, context and parallelism where available. LM Studio also uses
+matching concrete model defaults to detect placement changes. Engines must
+report residency and context and support streamed chat with token counts.
+Explicit alias membership still determines which models may compete.
+
+Until a real cold sample is available, the proxy preserves existing measured
+cold timings or flags a provisional load estimate based on file size.
+Successful streamed chat requests with usage counts and at least eight
+output tokens update timings at the serving node. A cold stream can also
+measure the change in available RAM and device memory. Missing telemetry
+leaves memory unknown. No prompts, completions, application identifiers or
+credentials enter this cache. Pinned peers receive current routing profiles
+through the existing capacity endpoint.
+
+### Recent workload
+
+Every serving node refreshes aggregate timing and output length from its
+local usage counters every 30 seconds. It uses the latest group of at least
+four successful local calls admitted within two seconds per engine and
+model in the last day, subject to detail retention. The capacity response
+shares aggregate estimates with pinned gateways. Without a recent group,
+the default is 96 output tokens. Request limits cap this estimate.
+Optional benchmarkApps in the local benchmark file lists application IDs
+to exclude from this estimate only. Usage accounting is unchanged.
+When the best route is full or must drain another model, leave the job in
+the gateway with a provisional placement. Recheck all authorized candidates
+every second until dispatch, cancellation, loss of authorization or the job
+deadline. Earlier tickets retain priority among waiters on the same route.
+Count queued reservations separately from live execution. Change placement
+atomically without recording a dispatch attempt. Tickets are gateway-local.
+After dispatch, first-byte silence alone cannot distinguish queueing from
+active processing. Do not migrate this work. Normal retry rules still apply.
+
+Optional streaming race experiment. The gateway benchmark file's top-level
+raceQueueLimit (1–4, absent or zero disables it) allows one concurrent race
+per gateway for streaming chat completions on the first dispatch. While a
+queue drains and for three seconds after the last waiting placement, count
+the current request and all remaining waiters against this limit. Only use
+two distinct warm nodes in the same authorized variant. Give every other
+ticket on the spare route priority over the duplicate. Reserve both slots.
+The first complete SSE event with nonblank text, reasoning or tool call
+output selects a stream. Cancel the loser and replay the winning prefix
+unchanged through normal alias translation. Report one logical request on
+the winning route. Capacity counters Races and SecondaryWins are cumulative
+per gateway process. They contain no application, prompt or result data.
+
+Optional profile memory estimates use MiB in `memory.ram` and
+`memory.vram`, with `memory.gpu` the zero-based node-info adapter index.
+Represent unified memory once as RAM. A cold model may reclaim the measured
+footprint of an idle resident through engine-manager. Recheck local activity
+and residency before unloading and verify free memory afterward. Never
+credit unprofiled processes or combine unrelated GPU memory pools.
+Missing estimates or stale telemetry leave allocation to the native loader.
+The capacity endpoint is authenticated and exports no prompts or keys.
+
+The inference proxy emits optional [Jobs metadata](../../docs/client-gateway-phase-5.md)
+through the existing workload lifecycle. The response observer consumes bytes
+on the normal copy path, records only numeric metrics and skips string data.
+
 > **Status: implemented.** House spec style (`nvpair-cluster-manager`,
 > `nvpair-workload-manager`, `nvpair-engine-manager`, `nvpair-job-scheduler`).
 > Where this file and `README.md` disagree, this file wins.
@@ -704,6 +810,13 @@ requested port in `ready`, so binding an ephemeral one would leave the broker
 unable to locate it.
 
 ## 9. Logging constraints
+
+For the opt-in LAN gateway, classify transport failures before emitting
+diagnostics, request events or workload updates. Raw upstream errors may
+contain request data. The gateway server and reverse proxies suppress raw
+standard-library error output on the gateway and terminal peer paths.
+The client can still receive an engine's ordinary HTTP error response.
+Only its status belongs in job metadata.
 
 Never log prompts, chat messages, request bodies, stream chunks, full responses,
 credentials, or pairing data. Operational metadata only — engine, model, job id,

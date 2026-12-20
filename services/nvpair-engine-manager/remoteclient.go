@@ -75,7 +75,7 @@ func waitsForEngineReadiness(path, engine string) bool {
 	// vLLM's load_model restarts the engine on the new model and replies once
 	// it is ready.
 	if path == controlLoadPath {
-		return engine == "ollama" || engine == "vllm"
+		return engine == "ollama" || engine == "vllm" || engine == "basalt" || engine == "ikllama"
 	}
 	return path == controlStartPath || path == controlDeletePath || path == controlCancelPullPath
 }

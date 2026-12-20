@@ -5,11 +5,25 @@ import { EngineType, ModelExpiry } from '@/shared/types/engines'
 
 // The engines `nvpair-engine-manager` ships a manifest for, and therefore the
 // only ones PAIR can install, run or route to.
-export const EngineTypes = ['ollama', 'lm-studio', 'llama-cpp', 'vllm'] as const
+export const EngineTypes = [
+    'ollama',
+    'lm-studio',
+    'llama-cpp',
+    'vllm',
+    'basalt',
+    'ik-llama'
+] as const
 
 // Kept as a distinct export so a future engine can ship behind it rather than
 // appearing the moment its type exists.
-export const EnabledEngineTypes: EngineType[] = ['ollama', 'lm-studio', 'llama-cpp', 'vllm']
+export const EnabledEngineTypes: EngineType[] = [
+    'ollama',
+    'lm-studio',
+    'llama-cpp',
+    'vllm',
+    'basalt',
+    'ik-llama'
+]
 
 /**
  * Engines whose model list is read from disk, so it is available while the engine
@@ -17,7 +31,7 @@ export const EnabledEngineTypes: EngineType[] = ['ollama', 'lm-studio', 'llama-c
  * cleared when it stops. Stopped engines keep that inventory internally; the UI
  * exposes model controls only while enabled.
  */
-export const EnginesListingModelsWhenStopped: readonly EngineType[] = ['vllm']
+export const EnginesListingModelsWhenStopped: readonly EngineType[] = ['vllm', 'ik-llama']
 
 /**
  * How `nvpair-engine-manager` spells each engine on the wire. This is the
@@ -28,7 +42,9 @@ export const EngineManagerNames = {
     ollama: 'ollama',
     'lm-studio': 'lmstudio',
     'llama-cpp': 'llamacpp',
-    vllm: 'vllm'
+    vllm: 'vllm',
+    basalt: 'basalt',
+    'ik-llama': 'ikllama'
 } as const satisfies Record<EngineType, string>
 
 export const EngineSources = ['bundled', 'detected', 'installed'] as const
@@ -37,7 +53,9 @@ export const EngineDisplayNames: Record<EngineType, string> = {
     ollama: 'Ollama',
     'lm-studio': 'LM Studio',
     'llama-cpp': 'llama.cpp',
-    vllm: 'vLLM'
+    vllm: 'vLLM',
+    basalt: 'Basalt',
+    'ik-llama': 'ik-llama'
 } as const
 
 /** Default docs/install URLs for built-in backends. Single source of truth for UI and adapter buildInfo(). */
@@ -47,6 +65,14 @@ export const EngineDefaultLinks: Record<EngineType, { docsUrl: string; installUr
     'llama-cpp': {
         docsUrl: 'https://github.com/ggml-org/llama.cpp/tree/master/docs',
         installUrl: 'https://github.com/ggml-org/llama.cpp/releases'
+    },
+    basalt: {
+        docsUrl: 'https://github.com/jesdga95/basalt',
+        installUrl: 'https://github.com/jesdga95/basalt/releases'
+    },
+    'ik-llama': {
+        docsUrl: 'https://github.com/ikawrakow/ik_llama.cpp',
+        installUrl: 'https://github.com/ikawrakow/ik_llama.cpp'
     },
     vllm: {
         docsUrl: 'https://docs.vllm.ai/',

@@ -28,6 +28,9 @@ func (e *Executor) Action(ctx context.Context, engine, action string, params jso
 	if err != nil {
 		return nil, err
 	}
+	if engine == "basalt" && action == "delete_model" {
+		return e.deleteBasalt(ctx, st, modelFromParams(params))
+	}
 	act, ok := st.manifest.Actions[action]
 	if !ok {
 		return nil, fmt.Errorf("engine %q has no action %q", engine, action)
@@ -110,6 +113,9 @@ func (e *Executor) dispatchAction(ctx context.Context, st *engineState, engine, 
 	if act.RemovePath != nil {
 		return e.runRemovePathAction(ctx, st, act, params)
 	}
+	if act.GGUFCache {
+		return ggufInventory(st.modelsDir)
+	}
 	if act.HFCache != nil {
 		return e.runHFCacheAction(ctx, st, engine, act, params)
 	}
@@ -156,7 +162,7 @@ func (e *Executor) dispatchAction(ctx context.Context, st *engineState, engine, 
 	}
 	req.Header.Set(engineIdentityProbeHeader, "1")
 	client := e.client
-	if engine == "ollama" && action == "run_model" && e.ollamaLoadClient != nil {
+	if ((engine == "ollama" && action == "run_model") || (engine == "basalt" && action == "load_model")) && e.ollamaLoadClient != nil {
 		client = e.ollamaLoadClient
 	}
 	resp, err := client.Do(req)

@@ -81,6 +81,7 @@ func TestSubscribedToNode_AcceptsLocalRecordsWithoutPeerTrust(t *testing.T) {
 	projected, accepted := subscribedToNode(profile, node)
 
 	require.True(t, accepted)
+	assert.True(t, projected.Local)
 	assert.Equal(t, hostUUID, projected.ID)
 	assert.Equal(t, enginePort, projected.Port)
 }

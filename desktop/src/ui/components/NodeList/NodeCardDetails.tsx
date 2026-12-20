@@ -19,6 +19,7 @@ import type { CpuFallbackInfo, GpuInfo } from '@/ui/types/node-hardware'
 import { formatBytes } from '@/ui/utils/formatters'
 import { CHART_COLORS } from '@/ui/constants/colors'
 import NodePerformance from './NodePerformance'
+import { NodeActivity } from '@/ui/components/Activity'
 import NodeChartLegend from './NodeChartLegend'
 import { buildRadialChartMetrics } from '@/ui/utils/build-radial-chart-metrics'
 import { hasInferenceReadyGpu, isGpuInferenceReady } from '@/ui/utils/gpu-inference'
@@ -290,6 +291,7 @@ function NodeCardDetails({ node }: NodeCardDetailsProps) {
                         >
                             <NodeEnginesInline nodeId={node.id} />
                         </Flex>
+                        <NodeActivity node={node} compact />
                         {isNarrow && (
                             <Flex align="center" gap="2" className="ml-1 -mt-0.5">
                                 {expandButtons('top')}

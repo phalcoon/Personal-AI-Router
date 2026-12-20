@@ -135,6 +135,8 @@ const (
 	NameLMStudio = "lmstudio"
 	NameLlamaCPP = "llamacpp"
 	NameVLLM     = "vllm"
+	NameBasalt   = "basalt"
+	NameIKLlama  = "ikllama"
 )
 
 // all is the ordered engine set. Ollama is first; see the package comment.
@@ -172,6 +174,8 @@ var all = []Engine{
 		EnginePortBase:   8001,
 		PortFile:         "vllm-proxy-port.json",
 	},
+	{Name: NameBasalt, DisplayName: "Basalt", DiscoveryService: noderec.ServiceBasalt, FacadePort: 18000, EnginePortBase: 18001, PortFile: "basalt-proxy-port.json"},
+	{Name: NameIKLlama, LoadOnRequest: true, DisplayName: "ik-llama", DiscoveryService: noderec.ServiceIKLlama, FacadePort: 18080, EnginePortBase: 18081, PortFile: "ikllama-proxy-port.json"},
 }
 
 // All returns the engine set in preparation order. The result is a copy, so a

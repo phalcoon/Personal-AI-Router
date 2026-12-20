@@ -54,7 +54,7 @@ func TestResolvedLaunch_MatchesBundledEngines(t *testing.T) {
 				var want []string
 				if engine == "ollama" {
 					launch, err = resolveProcessLaunch(platform.Runtime, "/test path/ollama", vars, false)
-					want = []string{"OLLAMA_HOST=127.0.0.1:12345", "/test path/ollama", "serve"}
+					want = []string{"OLLAMA_HOST=127.0.0.1:12345", "OLLAMA_KEEP_ALIVE=-1", "/test path/ollama", "serve"}
 					if strings.HasPrefix(platformKey, "linux/") {
 						want = append([]string{"LD_LIBRARY_PATH=/test path/lib/ollama"}, want...)
 					}
@@ -67,7 +67,7 @@ func TestResolvedLaunch_MatchesBundledEngines(t *testing.T) {
 					if err == nil {
 						launch, err = resolveProcessLaunch(platform.Runtime, bin, vars, false)
 					}
-					want = []string{"LLAMA_CACHE=/test models", bin, "--sleep-idle-seconds", "300", "--host", "127.0.0.1", "--port", "12345", "--cors-origins", ""}
+					want = []string{"LLAMA_CACHE=/test models", bin, "--host", "127.0.0.1", "--port", "12345", "--cors-origins", ""}
 					if strings.HasPrefix(platformKey, "linux/") {
 						want = append([]string{"LD_LIBRARY_PATH=/test path"}, want...)
 					}

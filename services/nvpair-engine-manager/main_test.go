@@ -33,7 +33,11 @@ func TestMain(m *testing.M) {
 	}
 
 	fakeEngineBin = filepath.Join(tmp, "fake-engine"+suffix)
-	if out, err := exec.Command("go", "build", "-o", fakeEngineBin, "./testdata/fakeengine").CombinedOutput(); err != nil {
+	if staged := os.Getenv("NVPAIR_TEST_ENGINE_BIN_DIR"); staged != "" {
+		if err := os.Link(filepath.Join(staged, "fake-engine"+suffix), fakeEngineBin); err != nil {
+			panic(err)
+		}
+	} else if out, err := exec.Command("go", "build", "-o", fakeEngineBin, "./testdata/fakeengine").CombinedOutput(); err != nil {
 		panic("build fake-engine: " + err.Error() + "\n" + string(out))
 	}
 
@@ -47,7 +51,9 @@ func TestMain(m *testing.M) {
 	}
 
 	managerBin = filepath.Join(tmp, "nvpair-engine-manager"+suffix)
-	if out, err := exec.Command("go", "build", "-o", managerBin, ".").CombinedOutput(); err != nil {
+	if staged := os.Getenv("NVPAIR_TEST_ENGINE_BIN_DIR"); staged != "" {
+		managerBin = filepath.Join(staged, "nvpair-engine-manager"+suffix)
+	} else if out, err := exec.Command("go", "build", "-o", managerBin, ".").CombinedOutput(); err != nil {
 		panic("build engine-manager: " + err.Error() + "\n" + string(out))
 	}
 

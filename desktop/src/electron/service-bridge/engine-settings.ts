@@ -43,6 +43,9 @@ function config(value: JsonValue | undefined): EngineSettingsConfig {
     if (modelSource !== undefined && modelSource !== 'huggingface' && modelSource !== 'modelscope')
         throw new Error('Invalid model download source.')
     return {
+        ...(row.idleMinutes !== undefined
+            ? { idleMinutes: row.idleMinutes === -1 ? -1 : number(row.idleMinutes) }
+            : {}),
         serverPort: number(row.serverPort),
         proxyPort: number(row.proxyPort),
         launchText: text(row.launchText),

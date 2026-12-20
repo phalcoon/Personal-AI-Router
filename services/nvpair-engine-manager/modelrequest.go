@@ -92,6 +92,54 @@ func (e *Executor) servingRequestModel(ctx context.Context, st *engineState, eng
 	return port, unchanged && slices.Contains(models, model), nil
 }
 
+// Unlike explicit Eject, a timer must never cancel a startup, turn an
+// engine off or evict a different model after a concurrent manual switch.
+func (e *Executor) unloadIdleModel(ctx context.Context, engine, model string) error {
+	return e.editLaunch(engine, func(edit *launchEdit) error {
+		st := edit.st
+		if !edit.before.Running || e.stopWaiting(st) || model == "" {
+			return nil
+		}
+		served, err := e.servingModels(ctx, st, engine)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(served, model) {
+			return nil
+		}
+		if st.manifest.Actions["unload_model"].StopEngine {
+			enabled, known, err := e.desired.get(engine)
+			if err != nil {
+				return err
+			}
+			if !known || !enabled || !edit.before.Editable || !st.plat.Runtime.WaitForModel {
+				return nil
+			}
+			cached, ok := e.queryModelList(ctx, engine, "list_models", st.manifest.Actions["list_models"].Result)
+			if !ok || !slices.Contains(cached, model) || len(served) == 0 || served[0] != model {
+				return nil
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := e.doStop(st, engine); err != nil {
+				return err
+			}
+			return edit.awaitModelAfterEject(ctx)
+		}
+		params := map[string]any{"model": model}
+		if engine == "ollama" {
+			params["keep_alive"] = 0
+		}
+		raw, err := json.Marshal(params)
+		if err != nil {
+			return err
+		}
+		_, err = e.Action(ctx, engine, "unload_model", raw)
+		return err
+	})
+}
+
 func (m *Manager) handleModelPreparation(ctx context.Context, msg *Message) bool {
 	if msg.Method == modelrequest.EngineCancelAll && msg.IsNotification() {
 		m.preparations.mu.Lock()
@@ -138,7 +186,13 @@ func (m *Manager) handleModelPreparation(ctx context.Context, msg *Message) bool
 	go func() {
 		defer cancel()
 		defer func() { m.preparations.mu.Lock(); delete(m.preparations.pending, p.ID); m.preparations.mu.Unlock() }()
-		port, err := m.exec.prepareRequestedModel(prepareCtx, p.Engine, p.Model)
+		var port int
+		var err error
+		if p.IdleUnload {
+			err = m.exec.unloadIdleModel(prepareCtx, p.Engine, p.Model)
+		} else {
+			port, err = m.exec.prepareRequestedModel(prepareCtx, p.Engine, p.Model)
+		}
 		reply := modelrequest.Reply{ID: p.ID, Engine: p.Engine, Port: port}
 		if err != nil {
 			reply.Error = err.Error()

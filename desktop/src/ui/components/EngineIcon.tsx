@@ -9,7 +9,7 @@ import lmStudioIcon from '@/ui/assets/engine-icons/lm-studio.png?inline'
 import llamaCppIcon from '@/ui/assets/engine-icons/llama-cpp.svg?inline'
 import vllmIcon from '@/ui/assets/engine-icons/vllm.svg?inline'
 
-const engineIcons: Record<EngineType, string> = {
+const engineIcons: Partial<Record<EngineType, string>> = {
     ollama: ollamaIcon,
     'lm-studio': lmStudioIcon,
     'llama-cpp': llamaCppIcon,
@@ -17,7 +17,16 @@ const engineIcons: Record<EngineType, string> = {
 }
 
 export default function EngineIcon({ type, size = 32 }: { type: EngineType; size?: number }) {
-    if (!Object.hasOwn(engineIcons, type)) return null
+    if (!Object.hasOwn(engineIcons, type))
+        return (
+            <span
+                className="inline-flex items-center justify-center rounded bg-surface-sunken"
+                style={{ width: size, height: size }}
+                aria-label={EngineDisplayNames[type]}
+            >
+                {type === 'basalt' ? 'B' : 'ik'}
+            </span>
+        )
     const icon = engineIcons[type]
 
     const dimension = `${size}px`

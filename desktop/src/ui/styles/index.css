@@ -376,6 +376,13 @@ body .os-scrollbar {
     height: auto;
 }
 
+.gateway-settings .settings-card {
+    flex: none;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+}
+
 .settings-card.settings-card-compact {
     flex: 0 1 400px;
     align-self: flex-start;

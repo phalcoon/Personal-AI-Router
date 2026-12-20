@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import type { GatewayCommand, GatewayStatus } from '@/shared/types/gateway'
+
 /**
  * Strongly-typed contract for every logical service message exchanged between
  * the UI and the Electron preload service bridge.
@@ -97,6 +99,7 @@ export interface WsInvokeChannelMap {
     'cluster:abandon-if-solo': { request: void; response: null }
 
     // Engines
+    'gateway:manage': { request: GatewayCommand; response: GatewayStatus }
     'engines:get-initial': { request: void; response: EngineInitialState }
     'engines:dismiss-update-notice': { request: EngineUpdateNoticeTarget; response: null }
     'engines:get-settings': { request: EngineSettingsTarget; response: EngineSettingsSnapshot }

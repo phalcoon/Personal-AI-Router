@@ -5,6 +5,14 @@ SPDX-License-Identifier: Apache-2.0
 
 # Microservice: Engine Manager (`nvpair-engine-manager`)
 
+## Client gateway control relay
+
+The pinned engine-settings channel carries gateway policy and per-node
+listener commands via `/v1/engine-settings/gateway`. The receiving broker
+checks the authenticated peer before applying a command. Application API
+keys grant no access to this control route. See
+[gateway administration](../../docs/client-gateway-phase-2.md).
+
 ## 1. Purpose
 A declarative, config-driven control plane for **local inference engines**
 (currently Ollama, LM Studio, and llama.cpp). It owns an engine's entire

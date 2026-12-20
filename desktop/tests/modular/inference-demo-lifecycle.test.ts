@@ -51,7 +51,9 @@ const proxyPorts: Record<EngineType, number | null> = {
     ollama: 11434,
     'lm-studio': 1234,
     'llama-cpp': 8080,
-    vllm: 8000
+    vllm: 8000,
+    basalt: 18000,
+    'ik-llama': 18080
 }
 
 /** Model inventory each probe returns. Mutable so a test can return none. */

@@ -44,9 +44,12 @@ import (
 // differ. The transport pool is per process because it is keyed by peer, not
 // by engine, and duplicating it would double the connections to every peer.
 type facade struct {
+	reasoning        reasoningCache
 	localInventoryMu sync.Mutex
 	localInventory   *modelrequest.LocalInventory
 
+	residency     modelRequestGate
+	idle          idleTracker
 	modelGate     modelRequestGate
 	modelRequests modelRequestRelay
 

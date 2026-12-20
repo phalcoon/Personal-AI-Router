@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"nvpair-shared/jobmetrics"
 	"nvpair-tui/rpc"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -23,9 +24,10 @@ import (
 // broker stamps its own resolveLocalNodeID onto local-origin events, and peers
 // carry theirs. They are resolved through a nodeNamer before display.
 type workload struct {
-	ID     string `json:"id"`
-	Model  string `json:"model"`
-	Engine string `json:"engine"`
+	Detail *jobmetrics.Detail `json:"detail,omitempty"`
+	ID     string             `json:"id"`
+	Model  string             `json:"model"`
+	Engine string             `json:"engine"`
 	// RunID is the producing proxy's per-process nonce. ID is only a counter
 	// that every engine's facade starts at 1 and that resets on restart, so
 	// without it two different jobs routinely share an ID.
@@ -141,7 +143,7 @@ func workloadColumns(w int) []table.Column {
 		fixedCol("STATE", 11),
 		flexCol("FROM", 8, 1),
 		flexCol("RAN ON", 8, 1),
-		fixedCol("AGE", 6),
+		fixedCol("TIME", 7),
 	})
 }
 
@@ -489,14 +491,32 @@ func (v *jobsView) refreshRows() {
 	jobs := v.visible()
 	rows := make([]table.Row, 0, len(jobs))
 	for _, w := range jobs {
+		model, engine, source, elapsed := w.Model, w.Engine, v.namer.name(w.OriginatedFrom), ageLabel(w.CreatedAt)
+		if d := w.Detail; d != nil {
+			app := d.Application
+			if app == "" {
+				app = "Local PAIR"
+			}
+			source = app + " · " + source
+			if len(d.Attempts) > 0 {
+				a := d.Attempts[len(d.Attempts)-1]
+				engine = a.Engine
+				if a.Model != w.Model {
+					model += " → " + a.Model
+				}
+			}
+			if !workloadActive(w.State) {
+				elapsed = fmt.Sprintf("%.1fs", float64(d.ElapsedMS)/1000)
+			}
+		}
 		rows = append(rows, table.Row{
 			shortJobID(w.ID),
-			w.Model,
-			engineDisplayName(w.Engine),
+			model,
+			engineDisplayName(engine),
 			w.State,
-			v.namer.name(w.OriginatedFrom),
+			source,
 			v.ranOn(w),
-			ageLabel(w.CreatedAt),
+			elapsed,
 		})
 	}
 	v.table.SetRows(rows)

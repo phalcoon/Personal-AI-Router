@@ -44,7 +44,9 @@ const MATCHERS: Partial<Record<EngineType, DownloadedMatcher>> = {
     ollama: matchOllama,
     'lm-studio': matchHfPullKeyOrName,
     'llama-cpp': matchExactName,
-    vllm: matchExactName
+    vllm: matchExactName,
+    basalt: (entry, model) => model.name === entry.name.replace(/\.basalt$/, ''),
+    'ik-llama': matchExactName
 }
 
 export function isHubEntryDownloaded(

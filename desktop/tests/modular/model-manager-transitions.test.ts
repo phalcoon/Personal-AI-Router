@@ -83,8 +83,11 @@ vi.mock('@/ui/components/ModelHub/ModelHubModal', () => ({
                           onClick: () =>
                               onSubmit([
                                   {
-                                      id: 'org/new-model',
-                                      name: 'org/new-model',
+                                      id:
+                                          engine === 'basalt'
+                                              ? 'org/repo/model.basalt'
+                                              : 'org/new-model',
+                                      name: engine === 'basalt' ? 'model.basalt' : 'org/new-model',
                                       author: 'org',
                                       url: 'https://example.invalid/model',
                                       updatedAt: new Date('2026-01-01')
@@ -189,6 +192,10 @@ describe.each(EngineTypes)('%s model lifecycle controls', engine => {
         'forgets an open catalog after %s, so restarting does not reopen it',
         async status => {
             await render(engine, 'running')
+            if (engine === 'ik-llama') {
+                expect(host.textContent).not.toContain('Add model')
+                return
+            }
             await click('Add model')
             expect(host.querySelector('[aria-label="Model catalog"]')).not.toBeNull()
 
@@ -244,12 +251,16 @@ describe.each(EngineTypes)('%s model lifecycle controls', engine => {
 
     it('downloads a selected model while running', async () => {
         await render(engine, 'running')
+        if (engine === 'ik-llama') {
+            expect(host.textContent).not.toContain('Add model')
+            return
+        }
         await click('Add model')
         await click('Download selected model')
         expect(commands.pullModel).toHaveBeenCalledExactlyOnceWith(
             engine,
             'test-node',
-            'org/new-model'
+            engine === 'basalt' ? 'org/repo/model.basalt' : 'org/new-model'
         )
         expect(host.querySelector('[role="dialog"]')).toBeNull()
     })

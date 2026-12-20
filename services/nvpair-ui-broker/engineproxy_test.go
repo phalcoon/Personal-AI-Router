@@ -43,6 +43,23 @@ func TestEngineHealthProbe_UsesEngineSpecificEndpoint(t *testing.T) {
 	test("ollama", "/")
 	test("lmstudio", "/v1/models")
 	test("llamacpp", "/health")
+	test("ikllama", "/v1/models")
+}
+
+func TestIKLlamaAdvertiser_RequiresConsecutiveMissesOnTheSameEndpoint(t *testing.T) {
+	var s engineProxyRuntime
+	assert.False(t, s.advertiseIKLlama(8001, true, false))
+	require.True(t, s.advertiseIKLlama(8001, true, true))
+	assert.True(t, s.advertiseIKLlama(8001, true, false))
+	assert.True(t, s.advertiseIKLlama(8001, true, false))
+	assert.True(t, s.advertiseIKLlama(8001, true, true))
+	assert.True(t, s.advertiseIKLlama(8001, true, false))
+	assert.True(t, s.advertiseIKLlama(8001, true, false))
+	assert.False(t, s.advertiseIKLlama(8001, true, false))
+	assert.True(t, s.advertiseIKLlama(8001, true, true))
+	assert.False(t, s.advertiseIKLlama(8002, true, false))
+	assert.True(t, s.advertiseIKLlama(8002, true, true))
+	assert.False(t, s.advertiseIKLlama(8002, false, false))
 }
 
 // proxyport.go and lmstudioport.go restate ports and error-ID prefixes the

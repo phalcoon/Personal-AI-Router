@@ -55,6 +55,9 @@ func (f *facade) setLocalBackend(b localBackend) error {
 	}
 	f.backendMu.Lock()
 	defer f.backendMu.Unlock()
+	if f.backend != b {
+		f.reasoning.reset()
+	}
 	if f.backend != b || !b.Healthy || !b.LoadOnRequest {
 		f.invalidatePreparedModel()
 	}
@@ -120,6 +123,16 @@ func (f *facade) handleClusterIngress(w http.ResponseWriter, r *http.Request) {
 			"client certificate is not a pinned member of this node's cluster")
 		return
 	}
+	if r.Method == http.MethodGet && r.URL.Path == benchmarkPath {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(f.host.managed.scheduler.benchmarkProfiles())
+		return
+	}
+	if r.Method == http.MethodGet && r.URL.Path == capacityPath {
+		f.serveCapacity(w, r)
+		return
+	}
 	if f.serveLocalAvailableModels(w, r) {
 		return
 	}
@@ -131,7 +144,7 @@ func (f *facade) handleClusterIngress(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.Debug("cluster ingress forwarding to local backend",
 		"peer", peer, "method", r.Method, "path", r.URL.Path, "target", target.Host)
-	if f.profile.LoadOnRequest && f.currentLocalBackend().LoadOnRequest && isInferenceRequest(f.profile, r.Method, r.URL.Path) {
+	if needsEffortCheck(r) || (f.profile.Name == "lmstudio" && isInferenceRequest(f.profile, r.Method, r.URL.Path)) || (f.profile.LoadOnRequest && f.currentLocalBackend().LoadOnRequest && isInferenceRequest(f.profile, r.Method, r.URL.Path)) {
 		body, model, err := bufferBodyAndModel(r, false)
 		if err != nil {
 			status, message := http.StatusBadRequest, "request body could not be read"
@@ -146,8 +159,10 @@ func (f *facade) handleClusterIngress(w http.ResponseWriter, r *http.Request) {
 		}
 		proxy := f.newLocalReverseProxy(target)
 		copy := r.Clone(r.Context())
+		copy.URL.Scheme = target.Scheme
 		copy.URL.Host = target.Host
-		proxy.Transport = f.requestTransport(proxy.Transport, copy, model)
+		next := f.reasoningTransport(proxy.Transport, copy, model, body)
+		proxy.Transport = f.guardMemory(f.requestTransport(next, copy, model), model)
 		proxy.ServeHTTP(w, r)
 		return
 	}
@@ -158,7 +173,11 @@ func (f *facade) handleClusterIngress(w http.ResponseWriter, r *http.Request) {
 // cancellation (the request context is the proxy's root context, so a client
 // disconnect or shutdown tears down the upstream call and stops generation).
 func (f *facade) reverseProxyToLocal(w http.ResponseWriter, r *http.Request, target *url.URL) {
-	f.newLocalReverseProxy(target).ServeHTTP(w, r)
+	proxy := f.newLocalReverseProxy(target)
+	if isInferenceRequest(f.profile, r.Method, r.URL.Path) {
+		proxy.Transport = idleTransport{next: proxy.Transport, idle: &f.idle}
+	}
+	proxy.ServeHTTP(w, r)
 }
 
 func (f *facade) newLocalReverseProxy(target *url.URL) *httputil.ReverseProxy {
@@ -169,8 +188,9 @@ func (f *facade) newLocalReverseProxy(target *url.URL) *httputil.ReverseProxy {
 			req.Host = target.Host
 		},
 		Transport: f.host.plainHTTPTransport(),
-		ErrorHandler: func(ew http.ResponseWriter, _ *http.Request, err error) {
-			slog.Warn("cluster ingress upstream error", "target", target.Host, "err", err)
+		ErrorLog:  gatewayErrorLog,
+		ErrorHandler: func(ew http.ResponseWriter, _ *http.Request, _ error) {
+			slog.Warn("cluster ingress upstream error", "target", target.Host)
 			writeIngressError(ew, http.StatusBadGateway, "backend-error", "local inference backend error")
 		},
 	}

@@ -17,7 +17,8 @@
  *
  * Usage:
  *   tsx scripts/build-modular-binaries.ts [--platform=win32|linux|darwin]
- *                                         [--arch=x64|arm64] [--force]
+ *                                         [--arch=x64|arm64] [--force] [--stage]
+ * --stage creates a new private output directory without touching running binaries.
  *
  * Env overrides: PAIR_SERVICES_PLATFORM, PAIR_SERVICES_ARCH,
  * PAIR_SERVICES_FORCE_FETCH=1 (or CI=true) forces a rebuild.
@@ -36,6 +37,7 @@ import {
     chmodSync,
     existsSync,
     mkdirSync,
+    mkdtempSync,
     readdirSync,
     readFileSync,
     rmSync,
@@ -89,7 +91,14 @@ interface BuildManifest {
 }
 
 const REPO_ROOT = path.resolve(__dirname, '..')
-const CLI_BIN_DIR = path.join(REPO_ROOT, 'cli-bin')
+function outputDirectory(): string {
+    if (!process.argv.includes('--stage')) return path.join(REPO_ROOT, 'cli-bin')
+    const { platform, arch } = readOptions()
+    const parent = path.resolve(REPO_ROOT, '..', '.private', 'release')
+    mkdirSync(parent, { recursive: true })
+    return mkdtempSync(path.join(parent, platform + '-' + arch + '-'))
+}
+const CLI_BIN_DIR = outputDirectory()
 const MANIFEST_PATH = path.join(CLI_BIN_DIR, 'manifest.json')
 const SERVICES_ROOT = path.resolve(REPO_ROOT, '..', 'services')
 

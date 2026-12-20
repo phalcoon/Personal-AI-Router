@@ -4,9 +4,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	settings "nvpair-shared/enginesettings"
 	"nvpair-shared/modelrequest"
+	"time"
 )
 
 // relayModelPreparation carries operational metadata between supervised
@@ -20,7 +23,7 @@ func (b *Broker) relayModelPreparation(method string, params json.RawMessage) bo
 		return true
 	}
 	profile, ok := engineProxyProfileFor(request.Engine)
-	if !ok || !profile.LoadOnRequest {
+	if !ok || (!profile.LoadOnRequest && !request.IdleUnload) {
 		return true
 	}
 	worker := b.getEngineMgr()
@@ -48,7 +51,7 @@ func (b *Broker) relayModelPrepared(method string, params json.RawMessage) bool 
 		return true
 	}
 	profile, ok := engineProxyProfileFor(reply.Engine)
-	if !ok || !profile.LoadOnRequest {
+	if !ok {
 		return true
 	}
 	if proxy := b.engineProxyHandle(profile); proxy != nil {
@@ -59,9 +62,7 @@ func (b *Broker) relayModelPrepared(method string, params json.RawMessage) bool 
 
 func (b *Broker) resetModelPreparations() {
 	for _, profile := range engineProxyProfiles {
-		if !profile.LoadOnRequest {
-			continue
-		}
+
 		if proxy := b.engineProxyHandle(profile); proxy != nil {
 			_ = proxy.peer.Notify(modelrequest.Reset, nil)
 		}
@@ -71,6 +72,58 @@ func (b *Broker) resetModelPreparations() {
 func (b *Broker) cancelOrphanedModelPreparations() {
 	if manager := b.getEngineMgr(); manager != nil {
 		_ = manager.Notify(modelrequest.EngineCancelAll, nil)
+	}
+}
+
+// Share one inventory sweep across the facades. Polling never counts as use.
+func (b *Broker) runIdleInventory(ctx context.Context) {
+	ticker := time.NewTicker(autoAdvertiseInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		manager := b.getEngineMgr()
+		if manager == nil {
+			continue
+		}
+		poll, cancel := context.WithTimeout(ctx, autoAdvertiseInterval)
+		raw, rpcErr, err := manager.Call(poll, "engine:models", nil)
+		cancel()
+		if err != nil || rpcErr != nil {
+			continue
+		}
+		b.publishLocalModelInventory(raw)
+		var inventory struct {
+			Loaded map[string][]string `json:"loadedByEngine"`
+		}
+		if json.Unmarshal(raw, &inventory) != nil {
+			continue
+		}
+		b.engineConfigMu.Lock()
+		if b.loadEngineSettingsLocked() == nil {
+			for engine, loaded := range inventory.Loaded {
+				profile, ok := engineProxyProfileFor(engine)
+				if !ok || !b.proxyEnabled(profile) {
+					continue
+				}
+				minutes := settings.DefaultIdleMinutes
+				if record := b.engineSettings[engine]; record != nil {
+					if record.Snapshot.Phase == "applying" {
+						continue
+					}
+					if n := record.Snapshot.Settings.IdleMinutes; n != 0 {
+						minutes = n
+					}
+				}
+				if proxy := b.engineProxyHandle(profile); proxy != nil {
+					_ = proxy.peer.Notify(modelrequest.IdleCheck, modelrequest.IdleInventory{Engine: engine, Minutes: minutes, Loaded: loaded})
+				}
+			}
+		}
+		b.engineConfigMu.Unlock()
 	}
 }
 

@@ -20,9 +20,11 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"nvpair-shared/appdir"
 	"nvpair-shared/applog"
+	"nvpair-shared/gateway"
 	"nvpair-tui/ui"
 )
 
@@ -34,6 +36,7 @@ var Version = "dev"
 func main() {
 	brokerPath := flag.String("broker-path", "", "path to nvpair-ui-broker binary (default: ./nvpair-ui-broker alongside this executable)")
 	showVersion := flag.Bool("version", false, "print version and exit")
+	authority := flag.String("gateway-authority", "", "enroll this gateway with a paired node UUID, or self to initialize the authority")
 	appearance := flag.String("appearance", "auto", "terminal background: auto, light, or dark")
 	resolveLevel := applog.RegisterFlag(nil, slog.LevelInfo)
 	flag.Parse()
@@ -85,6 +88,29 @@ func main() {
 	if err != nil {
 		slog.Error("failed to start broker", "err", err)
 		os.Exit(1)
+	}
+
+	if *authority != "" {
+		go func() {
+			// Discovery may not have delivered the authority's control endpoint yet.
+			setup, stop := context.WithTimeout(ctx, time.Minute)
+			defer stop()
+			for {
+				_, err := sup.Client.Call(setup, "gateway:manage", gateway.Command{Action: "connect", Authority: *authority})
+				if err == nil {
+					slog.Info("gateway policy authority connected")
+					return
+				}
+				select {
+				case <-setup.Done():
+					if ctx.Err() == nil {
+						slog.Warn("gateway enrollment failed, check pairing and the configured authority")
+					}
+					return
+				case <-time.After(5 * time.Second):
+				}
+			}
+		}()
 	}
 
 	// The last moment the answer can be had: Bubble Tea takes stdin next, and

@@ -16,6 +16,43 @@ import {
 // response naming another UUID is rejected. Unverified discovery rows instead
 // use independent record IDs, covered in node-identity-contract.test.ts.
 describe('UUID node keying', () => {
+    it('projects application metadata and actual execution without exposing key IDs, client IPs or content', () => {
+        const [job] = parseWorkloadsInitial({
+            workloads: [
+                {
+                    id: 'phase-five',
+                    engine: 'basalt',
+                    model: 'public',
+                    state: 'completed',
+                    originatedFrom: 'gateway',
+                    scheduledOn: 'owner',
+                    detail: {
+                        requestId: 'request',
+                        application: 'Example',
+                        clientIp: '127.0.0.1',
+                        keyId: 'private-key-id',
+                        prompt: 'private-input',
+                        outputTokens: 0,
+                        elapsedMs: 27,
+                        attempts: [
+                            {
+                                engine: 'ikllama',
+                                model: 'resolved',
+                                node: 'owner',
+                                outcome: 'completed',
+                                response: 'private-output'
+                            }
+                        ]
+                    }
+                }
+            ]
+        })
+        expect(job.detail?.application).toBe('Example')
+        expect(job.detail?.attempts[0].engine).toBe('ik-llama')
+        expect(job.detail?.outputTokens).toBe(0)
+        expect(job.detail?.inputTokens).toBeNull()
+        expect(JSON.stringify(job)).not.toMatch(/private-|127\.0\.0\.1/)
+    })
     it('merges a broker node and a same-hostUuid proxy node into one UUID-keyed entry', () => {
         const state = getModularBridgeState()
         state.handleNotification({

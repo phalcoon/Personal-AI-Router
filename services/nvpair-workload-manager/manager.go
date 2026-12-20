@@ -15,6 +15,7 @@ import (
 
 	"nvpair-shared/applog"
 	"nvpair-shared/clustertrust"
+	"nvpair-shared/jobmetrics"
 	"nvpair-shared/noderec"
 )
 
@@ -348,12 +349,16 @@ func (m *Manager) handleLocalLifecycle(msg *Message) {
 		slog.Warn("dropping malformed local lifecycle", "method", msg.Method, "err", err)
 		return
 	}
-	key := workloadKey{origin: wl.OriginatedFrom, engine: wl.Engine, runID: wl.RunID, id: wl.ID}
+	key := workloadKey{origin: wl.OriginatedFrom, engine: jobmetrics.IdentityEngine(wl.Engine, wl.RunID, wl.ID), runID: wl.RunID, id: wl.ID}
 	m.broadcastMu.Lock()
 	defer m.broadcastMu.Unlock()
-	m.trackActive(key, msg.Method, msg.Params, wl.State)
+	clean, err := json.Marshal(lifecycleParams{WorkloadInfo: wl})
+	if err != nil {
+		return
+	}
+	m.trackActive(key, msg.Method, clean, wl.State)
 	slog.Debug("broadcasting local lifecycle", "method", msg.Method, "id", wl.ID, "state", wl.State, "peers", m.peers.count())
-	m.broadcastFrame(msg.Method, msg.Params)
+	m.broadcastFrame(msg.Method, clean)
 }
 
 func (m *Manager) handleLocalRemove(msg *Message) {

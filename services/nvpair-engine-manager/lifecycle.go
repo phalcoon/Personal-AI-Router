@@ -179,6 +179,12 @@ func (e *Executor) doStart(ctx context.Context, st *engineState, engine string, 
 	if opts.Port > 0 {
 		port = opts.Port
 	}
+	if engine == "basalt" {
+		st.mu.Lock()
+		bin := st.binPath
+		st.mu.Unlock()
+		port = e.basaltPort(ctx, st, port, bin, true)
+	}
 	if port == 0 {
 		p, err := freePort()
 		if err != nil {
@@ -214,7 +220,7 @@ func (e *Executor) doStart(ctx context.Context, st *engineState, engine string, 
 		}
 		return nil
 	}
-	if presence.Occupied && rt.modeOrDefault() == "process" {
+	if presence.Occupied && (rt.modeOrDefault() == "process" || engine == "basalt") {
 		return refuse(fmt.Errorf("cannot start engine %q on port %d: the port is occupied by a service that did not identify as %s", engine, port, st.manifest.DisplayName))
 	}
 	// Not reported: a client offers Install, not Start, for an engine that is
@@ -222,6 +228,16 @@ func (e *Executor) doStart(ctx context.Context, st *engineState, engine string, 
 	// error on every launch that restores it.
 	if !pathInstalled {
 		return fmt.Errorf("engine %q is not installed", engine)
+	}
+	if engine == "basalt" {
+		st.mu.Lock()
+		bin := st.binPath
+		st.mu.Unlock()
+		var err error
+		rt, err = basaltRuntime(rt, bin, st.modelsDir)
+		if err != nil {
+			return refuse(err)
+		}
 	}
 	// An engine whose model is a launch argument cannot start without one. vLLM
 	// would serve, and first download, a default model of its own instead.
@@ -578,6 +594,18 @@ func (e *Executor) doStop(st *engineState, engine string) error {
 	port := st.port
 	adopted := st.adopted
 	binPath := st.binPath
+	if engine == "basalt" {
+		if proc != nil {
+			mode = "process"
+		} else {
+			unit := basaltUnitName(binPath)
+			if unit == "" || (adopted && !basaltOwnsPort(unit, port)) {
+				st.mu.Unlock()
+				return fmt.Errorf("Basalt is managed externally. Stop it in the application or service that started it")
+			}
+			rt = basaltServiceRuntime(rt, unit)
+		}
+	}
 	if mode != "command" && proc == nil {
 		st.mu.Unlock()
 		if adopted {
@@ -960,10 +988,23 @@ func (e *Executor) stopAllNow() {
 	downloads := e.stopDownloads()
 	e.mu.Lock()
 	names := make([]string, 0, len(e.engines))
+	basalt := e.engines["basalt"]
 	for n := range e.engines {
+		// The user service has an independent boot lifecycle. Only an explicit
+		// engine stop should shut down the shared Basalt server.
+		if n == "basalt" {
+			continue
+		}
 		names = append(names, n)
 	}
 	e.mu.Unlock()
+	if basalt != nil {
+		basalt.mu.Lock()
+		if basalt.proc != nil {
+			names = append(names, "basalt")
+		}
+		basalt.mu.Unlock()
+	}
 	var stopping sync.WaitGroup
 	stopping.Go(func() { awaitDownloads(downloads) })
 	e.failedStops = e.stopEngines(names)
@@ -1034,6 +1075,10 @@ func (e *Executor) stopEngines(names []string) []string {
 }
 
 func (e *Executor) runHealth(ctx context.Context, st *engineState, engine string, port int, gen int64) {
+	// A transient stall must not withdraw a running engine mid-request.
+	// Process exits and explicit stops are handled independently.
+	const failureThreshold = 3
+	failures := 0
 	h := st.plat.Runtime.Health
 	interval := 5 * time.Second
 	if h.IntervalS > 0 {
@@ -1047,10 +1092,18 @@ func (e *Executor) runHealth(ctx context.Context, st *engineState, engine string
 			return
 		case <-t.C:
 			ok := e.probe(ctx, h, port)
+			if ok {
+				failures = 0
+			} else {
+				failures++
+				if failures < failureThreshold {
+					continue
+				}
+			}
 			st.mu.Lock()
 			// Bail if stopped or if a newer start superseded this loop —
 			// a stale loop must never write health for a later run.
-			if !st.running || st.gen != gen {
+			if ctx.Err() != nil || !st.running || st.gen != gen || st.port != port {
 				st.mu.Unlock()
 				return
 			}
@@ -1118,7 +1171,11 @@ func (e *Executor) probe(ctx context.Context, p *Probe, port int) bool {
 			return false
 		}
 		req.Header.Set(engineIdentityProbeHeader, "1")
-		resp, err := e.client.Do(req)
+		client := *e.client
+		if p.JSONMatch != nil && p.JSONMatch.Field == "basalt.version" {
+			client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		}
+		resp, err := client.Do(req)
 		if err != nil {
 			return false
 		}
@@ -1146,7 +1203,13 @@ func (e *Executor) probe(ctx context.Context, p *Probe, port int) bool {
 			return false
 		}
 		var actual string
-		return json.Unmarshal(value, &actual) == nil && actual == p.JSONMatch.Value
+		if json.Unmarshal(value, &actual) != nil {
+			return false
+		}
+		if p.JSONMatch.Nonempty {
+			return strings.TrimSpace(actual) != ""
+		}
+		return actual == p.JSONMatch.Value
 	}
 	if p.TCP != "" {
 		addr, err := resolvePlaceholders(p.TCP, vars)

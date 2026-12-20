@@ -3,7 +3,7 @@
 
 import type { BadgeColor } from '@/ui/types/types'
 
-// The GPU chart's yellow, which in-flight jobs also use.
+// The GPU chart's yellow.
 const GPU_YELLOW = '#f9b400'
 
 // Color mapping for CSS. Values must stay six-digit hex: connection lines

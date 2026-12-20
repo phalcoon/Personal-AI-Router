@@ -34,6 +34,7 @@ import getErrorString from '@/shared/utils/get-error-string'
 import { engineManagerName } from '@/shared/utils/engines'
 
 interface Draft {
+    idleMinutes: string
     serverPort: string
     proxyPort: string
     launchText: string
@@ -41,11 +42,13 @@ interface Draft {
 }
 const asDraft = (config: EngineSettingsConfig): Draft => ({
     ...config,
+    idleMinutes: String(config.idleMinutes === -1 ? 0 : config.idleMinutes || 15),
     serverPort: String(config.serverPort),
     proxyPort: String(config.proxyPort),
     modelSource: config.modelSource ?? 'huggingface'
 })
 const sameDraft = (a: Draft, b: Draft): boolean =>
+    a.idleMinutes === b.idleMinutes &&
     a.serverPort === b.serverPort &&
     a.proxyPort === b.proxyPort &&
     a.launchText === b.launchText &&
@@ -68,6 +71,7 @@ export function EngineSettingsSection({
     const isLocalNode = useConnectionStore(state => state.selfId === nodeId)
     const [base, setBase] = useState<EngineSettingsSnapshot>()
     const [draft, setDraft] = useState<Draft>({
+        idleMinutes: '15',
         serverPort: '',
         proxyPort: '',
         launchText: '',
@@ -96,6 +100,14 @@ export function EngineSettingsSection({
         !snapshot?.editable ||
         snapshot.format !== 'pair-arguments-v1'
     const locked = readOnly || disabled || applying
+    const idleLocked =
+        !connected ||
+        !!entry?.unavailable ||
+        disabled ||
+        applying ||
+        snapshot?.settings.idleMinutes === undefined
+    const idleChanged = !!base && draft.idleMinutes !== asDraft(base.settings).idleMinutes
+    const canApply = !locked || (idleChanged && !idleLocked)
 
     useEffect(() => watchEngineSettings(), [])
     useEffect(() => {
@@ -131,7 +143,7 @@ export function EngineSettingsSection({
         setErrorDialog(message)
     }
     async function check(commit = false): Promise<void> {
-        if (!base || locked || errorDialog || confirmation || checking) return
+        if (!base || !canApply || errorDialog || confirmation || checking) return
         if (stale) {
             if (commit)
                 reportError('Settings changed elsewhere. Reload saved settings before applying.')
@@ -140,6 +152,11 @@ export function EngineSettingsSection({
         const id = ++generation.current
         const serverPort = Number(draft.serverPort)
         const proxyPort = Number(draft.proxyPort)
+        const idleMinutes = Number(draft.idleMinutes)
+        if (!/^\d+$/.test(draft.idleMinutes) || idleMinutes > 10080) {
+            if (commit) reportError('Enter 0 to 10080 whole minutes. Use 0 to disable idle unload.')
+            return
+        }
         if (
             ![serverPort, proxyPort].every(
                 port => Number.isInteger(port) && port >= 1 && port <= 65535
@@ -156,6 +173,9 @@ export function EngineSettingsSection({
             settings: {
                 serverPort,
                 proxyPort,
+                ...(base.settings.idleMinutes !== undefined
+                    ? { idleMinutes: idleChanged ? idleMinutes || -1 : base.settings.idleMinutes }
+                    : {}),
                 launchText: draft.launchText,
                 ...(engineType === 'llama-cpp' && base.settings.modelSource !== undefined
                     ? { modelSource: draft.modelSource }
@@ -290,6 +310,22 @@ export function EngineSettingsSection({
                         />
                     </FormField>
                 )}
+                {snapshot?.settings.idleMinutes !== undefined && (
+                    <FormField slotLabel="Unload after inactivity (minutes)">
+                        <TextInput
+                            size="small"
+                            aria-label="Unload after inactivity (minutes)"
+                            value={draft.idleMinutes}
+                            onValueChange={value => change('idleMinutes', value)}
+                            inputMode="numeric"
+                            disabled={idleLocked}
+                        />
+                        <Text kind="body/regular/sm">
+                            PAIR unloads idle models and reloads them on demand. Set 0 to disable
+                            the timer.
+                        </Text>
+                    </FormField>
+                )}
                 <FormField slotLabel="Engine arguments">
                     <TextArea
                         size="small"
@@ -315,7 +351,7 @@ export function EngineSettingsSection({
                         kind="primary"
                         color="brand"
                         size="small"
-                        disabled={locked || checking || (!dirty && snapshot?.phase !== 'failed')}
+                        disabled={!canApply || checking || (!dirty && snapshot?.phase !== 'failed')}
                         className="relative"
                         aria-label="Apply"
                         aria-busy={applying || checking}

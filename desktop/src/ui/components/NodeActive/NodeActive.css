@@ -217,3 +217,14 @@
         ring-pulse-5 1.4s ease-in-out infinite;
     animation-delay: -1s, 0s;
 }
+
+/* Invisible rings should never keep a compositor animation running. */
+.ring-outer-container[data-active='false'] .ring-item[data-index] {
+    animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ring-outer-container .ring-item[data-index] {
+        animation: none;
+    }
+}

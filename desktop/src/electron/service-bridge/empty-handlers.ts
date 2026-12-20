@@ -15,6 +15,7 @@ import getErrorString from '@/shared/utils/get-error-string'
 import { engineManagerName } from '@/shared/utils/engines'
 import { getEngineHubModels } from '@/electron/service-bridge/model-catalog'
 import { getModularSupervisor } from './modular-supervisor'
+import { parseGateway } from './gateway'
 import {
     parseEngineSettings,
     parseEngineSettingsPreview,
@@ -351,7 +352,11 @@ function routeEngineManagerCommand(payload: WsInvokeRequest<'engine:command'>): 
             // action); enabled vLLM can load its first model before a server exists.
             // See docs/services-parity.md#models.
             if (payload.model) {
-                if (payload.engineType === 'vllm') {
+                if (
+                    payload.engineType === 'vllm' ||
+                    payload.engineType === 'ik-llama' ||
+                    payload.engineType === 'basalt'
+                ) {
                     // The reply arrives once the new model is serving, or the
                     // previous one is restored. The renderer's pending Load shows
                     // the engine as starting while it restarts. A Stop or Eject
@@ -824,6 +829,10 @@ const EMPTY_SERVICE_BRIDGE_HANDLERS: BridgeHandlerMap = {
         }
         return null
     },
+    'gateway:manage': async payload =>
+        parseGateway(
+            await getModularSupervisor().callProcess('broker', 'gateway:manage', payload, 15000)
+        ),
     'engines:get-settings': async payload =>
         parseEngineSettings(
             await getModularSupervisor().callProcess(

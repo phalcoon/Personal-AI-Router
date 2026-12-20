@@ -9,6 +9,7 @@ package modelrequest
 import "time"
 
 const (
+	IdleCheck       = "model:idle-check"
 	Request         = "model:prepare"
 	Cancel          = "model:cancel"
 	ReplyMethod     = "model:prepared"
@@ -20,10 +21,17 @@ const (
 	Budget          = 10 * time.Minute
 )
 
+type IdleInventory struct {
+	Engine  string   `json:"engine"`
+	Minutes int      `json:"minutes"`
+	Loaded  []string `json:"loaded"`
+}
+
 type Preparation struct {
-	ID     string `json:"id"`
-	Engine string `json:"engine"`
-	Model  string `json:"model"`
+	IdleUnload bool   `json:"idleUnload,omitempty"`
+	ID         string `json:"id"`
+	Engine     string `json:"engine"`
+	Model      string `json:"model"`
 }
 
 type Reply struct {

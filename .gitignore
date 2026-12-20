@@ -25,3 +25,40 @@ __pycache__/
 
 # Per-machine bookkeeping written by the Cursor agent hooks, not configuration.
 /.cursor/hooks/state/
+
+# Local deployments, model weights and private measurements
+.private/
+/benchmarks/local/
+**/benchmarks/automatic-v1.json
+**/benchmarks/qwen4-prose-v1.json
+/benchmarks/*.jsonl
+/benchmarks/*.csv
+/deployment-backups/
+*.basalt
+*.gguf
+*.safetensors
+*.bak
+*.log
+*.local
+*.local.*
+.env
+.env.*
+!.env.example
+!.env.template
+
+# Node identity, TLS material and local client credentials
+*.key
+*.pem
+*.crt
+*.pfx
+*.p12
+credentials.json
+secrets.json
+basalt_config.json
+gateway-policy.json
+gateway-listener.json
+lan-gateway/
+usage.json
+node.key
+cluster/trusted/
+members.json

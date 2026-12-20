@@ -203,6 +203,9 @@ func (b *Broker) settingsSnapshotLocked(ctx context.Context, engine string) (set
 		configuredProxy = record.Snapshot.Settings.ProxyPort
 	}
 	current := settings.Config{ServerPort: launch.ServerPort, ProxyPort: configuredProxy, LaunchText: launch.LaunchText, ModelSource: launch.ModelSource}
+	if record != nil {
+		current.IdleMinutes = record.Snapshot.Settings.IdleMinutes
+	}
 	if record == nil {
 		record = &engineSettingsRecord{Snapshot: settings.Snapshot{NodeID: b.nodeID, Engine: engine, Revision: 1, AppliedRevision: 1, Epoch: b.engineSettingsEpoch, Phase: "idle", Settings: current}, Receipts: make(map[string]settingsReceipt)}
 		b.engineSettings[engine] = record
@@ -339,10 +342,22 @@ func (b *Broker) previewSettingsLocked(ctx context.Context, p settings.Request) 
 	if current.Revision != p.ExpectedRevision {
 		return settings.Preview{}, fmt.Errorf("settings changed on this device; reload before applying")
 	}
+	if p.Settings.IdleMinutes == 0 {
+		p.Settings.IdleMinutes = current.Settings.IdleMinutes
+	}
+	if p.Settings.IdleMinutes < -1 || p.Settings.IdleMinutes > 10080 {
+		return settings.Preview{}, fmt.Errorf("idle timeout must be 1 to 10080 minutes or disabled")
+	}
+	sameLaunch := current.Settings
+	sameLaunch.IdleMinutes = p.Settings.IdleMinutes
+	if sameLaunch == p.Settings && current.Settings.IdleMinutes != p.Settings.IdleMinutes && current.Phase != "applying" && current.Phase != "failed" {
+		return settings.Preview{Settings: p.Settings, Revision: current.Revision}, nil
+	}
 	var preview settings.Preview
 	if err := b.settingsWorkerCall(ctx, "engine:preview-launch", p, &preview); err != nil {
 		return preview, err
 	}
+	preview.Settings.IdleMinutes = p.Settings.IdleMinutes
 	preview.Revision = current.Revision
 	preview.Rebind = preview.Settings.ProxyPort != current.EffectiveProxyPort
 	if preview.Errors == nil {
@@ -554,7 +569,14 @@ func (b *Broker) applyEngineSettings(ctx context.Context, p settings.Request, ca
 	previous := *record
 	previous.Receipts = make(map[string]settingsReceipt, len(record.Receipts))
 	maps.Copy(previous.Receipts, record.Receipts)
-	if preview.Settings == record.Snapshot.Settings && record.Snapshot.Phase != "failed" {
+	sameLaunch := record.Snapshot.Settings
+	sameLaunch.IdleMinutes = preview.Settings.IdleMinutes
+	if preview.Settings == sameLaunch && record.Snapshot.Phase != "failed" {
+		if record.Snapshot.Settings != sameLaunch {
+			record.Snapshot.Settings = sameLaunch
+			record.Snapshot.Revision++
+			record.Snapshot.AppliedRevision = record.Snapshot.Revision
+		}
 		record.Snapshot.RequestID = p.RequestID
 		record.Snapshot.Phase = "succeeded"
 		record.Receipts[p.RequestID] = settingsReceipt{Hash: hash, Revision: record.Snapshot.Revision, Phase: "succeeded"}
@@ -669,7 +691,13 @@ func (b *Broker) handleSettingsRelay(raw json.RawMessage) {
 		defer func() { b.settingsRelayMu.Lock(); delete(b.settingsCancels, relay.ID); b.settingsRelayMu.Unlock() }()
 		var result any
 		var err error
-		if relay.Method == "rebind" {
+		if relay.Method == "gateway" {
+			if relay.Request.Gateway == nil || relay.Caller == "" {
+				err = fmt.Errorf("missing gateway peer identity")
+			} else {
+				result, err = b.gatewayPeer(ctx, *relay.Request.Gateway, relay.Caller)
+			}
+		} else if relay.Method == "rebind" {
 			b.settingsRelayMu.Lock()
 			operation, ok := b.activeSettings[relay.Request.RequestID]
 			b.settingsRelayMu.Unlock()

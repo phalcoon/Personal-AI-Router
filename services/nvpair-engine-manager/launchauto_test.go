@@ -22,6 +22,36 @@ import (
 
 const qwen8BConfig = `{"max_position_embeddings":40960,"num_hidden_layers":36,"num_attention_heads":32,"num_key_value_heads":8,"head_dim":128,"torch_dtype":"bfloat16"}`
 
+func TestAutoLaunch_SelectsIKDraftByTargetPath(t *testing.T) {
+	dir := t.TempDir()
+	first, second := filepath.Join(dir, "one.gguf"), filepath.Join(dir, "two.gguf")
+	a, b := filepath.Join(dir, "draft a.gguf"), filepath.Join(dir, "draft b.gguf")
+	require.NoError(t, os.WriteFile(a, []byte("GGUF"), 0600))
+	require.NoError(t, os.WriteFile(b, []byte("GGUF"), 0600))
+	rt := Runtime{IKDrafts: map[string]IKDraft{first: {Path: a, MaxTokens: 1}, second: {Path: b, MaxTokens: 2}}}
+	for _, tc := range []struct {
+		name, engine string
+		args, extra  []string
+	}{
+		{"first target", "ikllama", []string{"--model", first}, []string{"--model-draft", a, "--spec-type", "mtp:n_max=1,p_min=0.0"}},
+		{"switched target", "ikllama", []string{"--model=" + second}, []string{"--model-draft", b, "--spec-type", "mtp:n_max=2,p_min=0.0"}},
+		{"unconfigured model", "ikllama", []string{"--model", filepath.Join(dir, "other", "one.gguf")}, nil},
+		{"unloaded", "ikllama", []string{"--alias", first}, nil},
+		{"explicit type", "ikllama", []string{"--model", first, "--spec-type=none"}, nil},
+		{"explicit draft", "ikllama", []string{"--model", first, "-md", b}, nil},
+		{"different engine", "llamacpp", []string{"--model", first}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want := append(append([]string{}, tc.args...), tc.extra...)
+			got := applyAutoLaunch(t.Context(), tc.engine, rt, launchCommand{Args: tc.args}, "", nil)
+			assert.Equal(t, want, got.Args)
+		})
+	}
+	require.NoError(t, os.Remove(a))
+	args := []string{"--model", first}
+	assert.Equal(t, args, applyAutoLaunch(t.Context(), "ikllama", rt, launchCommand{Args: args}, "", nil).Args)
+}
+
 // cachedModel writes a repository whose weights file reports the given size
 // without using disk (a sparse file).
 func cachedModel(t *testing.T, id, config string, weightBytes int64) string {

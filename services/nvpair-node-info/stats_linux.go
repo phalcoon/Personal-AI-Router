@@ -28,7 +28,7 @@ import (
 //   - CPU %        : the aggregate "cpu" line of /proc/stat, sampled across
 //     two ticks (it reports cumulative jiffies, so a single read is
 //     meaningless — we need a delta).
-//   - memory-used  : /proc/meminfo, MemTotal - MemAvailable.
+//   - RAM          : /proc/meminfo and container memory counters (memory_linux.go).
 //   - GPU          : `nvidia-smi --query-gpu=uuid,utilization.gpu,memory.used`,
 //     joined back to the static GPUInfo records by UUID (the statsKey that
 //     gpu_linux.go stamps on each adapter). On unified-memory architectures
@@ -45,8 +45,7 @@ import (
 const statsTickInterval = time.Second
 
 const (
-	procStatPath    = "/proc/stat"
-	procMeminfoPath = "/proc/meminfo"
+	procStatPath = "/proc/stat"
 )
 
 // cpuTimes holds the cumulative counters from /proc/stat's aggregate "cpu"
@@ -63,6 +62,7 @@ type cpuTimes struct {
 // handler. Never nil; the initial snapshot includes system-memory usage so UMA
 // responses do not depend on waiting for the first tick.
 type statsCollector struct {
+	memory linuxMemory
 	// latest is swapped atomically by the ticker goroutine. Readers copy
 	// the pointer; they never see a torn update. The snapshot's GPU map is
 	// immutable post-publish — the ticker allocates a fresh map per tick.
@@ -88,27 +88,16 @@ type statsCollector struct {
 // three-second timeout. Never returns nil.
 func startStatsCollector() *statsCollector {
 	c := &statsCollector{
-		stop: make(chan struct{}),
-		done: make(chan struct{}),
+		memory: newLinuxMemory(os.DirFS("/")),
+		stop:   make(chan struct{}),
+		done:   make(chan struct{}),
 	}
-	c.latest.Store(initialMemorySnapshot(readMemoryUsed))
+	c.latest.Store(c.memory.snapshot())
 	// Prime the CPU baseline so the first tick produces a real delta rather
 	// than a spurious reading (with no previous sample, util reports 0).
 	c.prevCPU = readCPUTimes()
 	go c.run()
 	return c
-}
-
-// initialMemorySnapshot builds the snapshot published before the ticker starts.
-// The reader is injected so success and failure remain unit-testable without
-// replacing /proc files. A failed read intentionally leaves memory at zero,
-// preserving the existing "unknown means omitted" wire behavior.
-func initialMemorySnapshot(readUsed func() (uint64, bool)) *statsSnapshot {
-	snap := &statsSnapshot{}
-	if used, ok := readUsed(); ok {
-		snap.MemUsedBytes = used
-	}
-	return snap
 }
 
 func (c *statsCollector) run() {
@@ -130,16 +119,18 @@ func (c *statsCollector) run() {
 // the atomic pointer swap on c.latest is the only publishing step.
 func (c *statsCollector) decodeSnapshot() *statsSnapshot {
 	previous := c.Snapshot()
-	snap := &statsSnapshot{}
+	snap := c.memory.snapshot()
+	// A transient LXCFS read failure must not expose host capacity while
+	// the cgroup counters are still readable.
+	if snap.MemLimitBytes == 0 && previous.MemLimitBytes != 0 && (c.memory.lxcfs || snap.MemUsedBytes == 0) {
+		snap.MemLimitBytes = previous.MemLimitBytes
+		snap.MemUsedBytes = min(snap.MemUsedBytes, snap.MemLimitBytes)
+	}
 
 	cur := readCPUTimes()
 	snap.CPUUtilPct = cpuUtilization(c.prevCPU, cur)
 	if cur.valid {
 		c.prevCPU = cur
-	}
-
-	if used, ok := readMemoryUsed(); ok {
-		snap.MemUsedBytes = used
 	}
 
 	gpu := make(map[string]gpuStat)
@@ -251,55 +242,6 @@ func cpuUtilization(prev, cur cpuTimes) uint32 {
 	}
 	busy := float64(totalDelta-idleDelta) * 100 / float64(totalDelta)
 	return uint32(math.Round(busy))
-}
-
-// readMemoryUsed returns physical-memory bytes in use, or false on failure.
-func readMemoryUsed() (uint64, bool) {
-	data, err := os.ReadFile(procMeminfoPath)
-	if err != nil {
-		slog.Debug("read /proc/meminfo failed", "err", err)
-		return 0, false
-	}
-	return parseMeminfoUsed(string(data))
-}
-
-// parseMeminfoUsed computes used = MemTotal - MemAvailable. When MemAvailable
-// is absent (kernels < 3.14) it falls back to MemFree, which overstates "used"
-// by reclaimable buffers/cache but is the best estimate on such kernels.
-// /proc/meminfo values are in kB; the result is in bytes. Returns false when
-// MemTotal is missing or the subtraction would underflow.
-func parseMeminfoUsed(s string) (uint64, bool) {
-	var total, avail, free uint64
-	var haveTotal, haveAvail, haveFree bool
-	for line := range strings.SplitSeq(s, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-		v, err := strconv.ParseUint(fields[1], 10, 64)
-		if err != nil {
-			continue
-		}
-		switch fields[0] {
-		case "MemTotal:":
-			total, haveTotal = v, true
-		case "MemAvailable:":
-			avail, haveAvail = v, true
-		case "MemFree:":
-			free, haveFree = v, true
-		}
-	}
-	if !haveTotal {
-		return 0, false
-	}
-	switch {
-	case haveAvail && avail <= total:
-		return (total - avail) * 1024, true
-	case haveFree && free <= total:
-		return (total - free) * 1024, true
-	default:
-		return 0, false
-	}
 }
 
 // parseNvidiaDynamic decodes the dynamic query (uuid,utilization.gpu,

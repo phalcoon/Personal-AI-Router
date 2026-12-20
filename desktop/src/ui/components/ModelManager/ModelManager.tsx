@@ -119,12 +119,7 @@ export function ModelManager({ backend, nodeId }: { backend: BackendInfo; nodeId
         return results
     })()
 
-    // Only an engine that restarts to pick a deletion up (LM Studio today)
-    // confirms first, because the restart interrupts in-flight inference.
-    // Ollama and every other engine delete straight away — this stays false for
-    // them, which `tests/modular/delete-model-restart.test.ts` pins against the
-    // engine-manager manifests. The restart itself belongs to the engine
-    // manager, not to this click.
+    // LM Studio and Basalt rebuild their inventories on restart.
     const confirmBeforeDelete = caps?.restartsOnModelDelete ?? false
 
     const handleAction = useCallback(
@@ -172,7 +167,10 @@ export function ModelManager({ backend, nodeId }: { backend: BackendInfo; nodeId
         [caps?.hasModelSearchOnlyWhenRunning]
     )
     const supportsSearch = useMemo(
-        () => caps !== undefined && (!hasModelSearchOnlyWhenRunning || canManageModels),
+        () =>
+            caps !== undefined &&
+            caps.hasModelPull !== false &&
+            (!hasModelSearchOnlyWhenRunning || canManageModels),
         [caps, hasModelSearchOnlyWhenRunning, canManageModels]
     )
 
@@ -184,7 +182,11 @@ export function ModelManager({ backend, nodeId }: { backend: BackendInfo; nodeId
 
             for (const entry of entries) {
                 if (entry.name) {
-                    window.pairApi.engines.pullModel(backendType, nodeId, entry.name)
+                    window.pairApi.engines.pullModel(
+                        backendType,
+                        nodeId,
+                        backendType === 'basalt' ? entry.id : entry.name
+                    )
                 }
             }
         },
@@ -286,12 +288,22 @@ export function ModelManager({ backend, nodeId }: { backend: BackendInfo; nodeId
                     if (!open) setModelPendingDelete(null)
                 }}
                 title="Delete model?"
-                message={`Deleting ${displayName(modelPendingDelete ?? '')} requires ${backend.displayName} to be restarted.`}
+                message={
+                    backendType === 'basalt'
+                        ? `Delete ${displayName(modelPendingDelete ?? '')} from disk on this node? Basalt will restart to apply the change. Keep at least one model configured.`
+                        : `Deleting ${displayName(modelPendingDelete ?? '')} requires ${backend.displayName} to be restarted.`
+                }
                 confirmLabel="Delete and restart"
                 confirmColor="danger"
                 onConfirm={handleConfirmDelete}
             />
 
+            {supportsSearch && backendType === 'basalt' && (
+                <Text kind="body/regular/sm" className="text-subtle-color">
+                    Downloads go to this node. Basalt restarts when idle to register each model.
+                    Check the publisher’s minimum Basalt version before downloading.
+                </Text>
+            )}
             {supportsSearch && (
                 <Flex justify="end">
                     <Button

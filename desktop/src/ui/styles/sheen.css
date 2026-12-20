@@ -144,6 +144,26 @@
     );
 }
 
+/* Waiting connections breathe in place. Only running jobs send a moving bead. */
+@media (prefers-reduced-motion: no-preference) {
+    .queue-line {
+        animation: queue-pulse 2.4s ease-in-out infinite alternate;
+    }
+}
+
+@keyframes queue-pulse {
+    from {
+        opacity: 0.4;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+.pair-paper.workload-card > .workload-card-content.workload-compact {
+    padding: 7px 12px;
+}
+
 /* WorkloadItemCard sets --workload-in-flight-color from WORKLOAD_COLOR_MAP. */
 .pair-paper.workload-card-queued {
     background-image: radial-gradient(

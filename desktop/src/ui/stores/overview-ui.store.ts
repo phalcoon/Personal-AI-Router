@@ -3,17 +3,21 @@
 
 import { create } from 'zustand'
 import type { SettingsWindowTab } from '@/ui/types/settings-window'
+import type { EngineType } from '@/shared/types/engines'
 import type { OverviewTab } from '@/shared/types/overview'
 import { useErrorsStore } from '@/ui/stores/errors.store'
 
 interface OverviewUiStore {
     /** Which top-level Overview tab is showing the content area. */
     activeTab: OverviewTab
+    activityTarget: { node: string; engine: EngineType; model: string } | null
+    openActivity: (target: OverviewUiStore['activityTarget']) => void
     /** Active sub-tab when the Settings content is shown. */
     settingsSubTab: SettingsWindowTab
     /** One-shot request to expand a node card's inline engine settings. */
     focusNodeId: string | null
     /** Turn-on/install interaction waiting to offer vLLM model selection. */
+    modelSelectionEngine: 'vllm' | 'ik-llama'
     modelSelectionNodeId: string | null
     /** Error identities at the start of setup, retained across tab navigation. */
     modelSelectionErrorBaseline: ReadonlyMap<string, number>
@@ -25,7 +29,7 @@ interface OverviewUiStore {
     focusNodeEngineSettings: (nodeId: string) => void
     /** Clear a pending focus request once a card has consumed it. */
     consumeFocusNode: () => void
-    requestModelSelection: (nodeId: string) => void
+    requestModelSelection: (nodeId: string, engine?: 'vllm' | 'ik-llama') => void
     dismissModelSelection: () => void
 }
 
@@ -33,10 +37,13 @@ export const useOverviewUiStore = create<OverviewUiStore>(set => ({
     activeTab: 'overview',
     settingsSubTab: 'cluster',
     focusNodeId: null,
+    modelSelectionEngine: 'vllm',
     modelSelectionNodeId: null,
     modelSelectionErrorBaseline: new Map(),
 
-    setActiveTab: tab => set({ activeTab: tab }),
+    activityTarget: null,
+    openActivity: target => set({ activeTab: 'activity', activityTarget: target }),
+    setActiveTab: tab => set({ activeTab: tab, activityTarget: null }),
 
     openSettings: subTab =>
         set(state => ({
@@ -50,8 +57,9 @@ export const useOverviewUiStore = create<OverviewUiStore>(set => ({
 
     consumeFocusNode: () => set({ focusNodeId: null }),
 
-    requestModelSelection: nodeId =>
+    requestModelSelection: (nodeId, modelSelectionEngine = 'vllm') =>
         set({
+            modelSelectionEngine,
             modelSelectionNodeId: nodeId,
             modelSelectionErrorBaseline: new Map(
                 useErrorsStore.getState().errors.map(error => [error.id, error.timestamp])

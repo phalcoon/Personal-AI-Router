@@ -142,9 +142,15 @@ func startNodeInfoForTest(t *testing.T, hostUUID string, extraArgs ...string) *n
 	if runtime.GOOS == "windows" {
 		path += ".exe"
 	}
-	build := exec.Command("go", "build", "-o", path, ".")
-	output, err := build.CombinedOutput()
-	require.NoError(t, err, "build node-info: %s", output)
+	if staged := os.Getenv("NVPAIR_TEST_NODE_INFO_BINARY"); staged != "" {
+		absolute, err := filepath.Abs(staged)
+		require.NoError(t, err)
+		path = absolute
+	} else {
+		build := exec.Command("go", "build", "-o", path, ".")
+		output, err := build.CombinedOutput()
+		require.NoError(t, err, "build node-info: %s", output)
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	_, portString, err := net.SplitHostPort(listener.Addr().String())

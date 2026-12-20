@@ -43,6 +43,8 @@ type statsSnapshot struct {
 	GPUSampledAt time.Time
 	CPUUtilPct   uint32
 	MemUsedBytes uint64
+	// A Linux container can have a smaller, live limit than the host inventory.
+	MemLimitBytes uint64
 }
 
 // applyGPUStats publishes a usable GPU sample or preserves the last usable

@@ -197,15 +197,23 @@ func (b *Broker) reconcileAdvertiseEngine(profile engineProxyProfile, client *ht
 	defer b.engineConfigMu.Unlock()
 
 	if profile.LoadOnRequest {
-		b.reconcileRequestedModelEngine(profile)
+		b.reconcileRequestedBackend(profile)
 		return
 	}
-	enginePort := int(b.engineProxy(profile).backendPort.Load())
+	state := b.engineProxy(profile)
+	enginePort := int(state.backendPort.Load())
+	// A systemd unit owns Basalt's actual port. Do not assume the broker's
+	// allocation hint, or route to an unrelated listener when status is absent.
+	if profile.Name == "basalt" || profile.Name == "ikllama" {
+		enginePort, _ = b.localEnginePort(profile.Name, 0)
+		b.engineProxy(profile).backendPort.Store(int32(enginePort))
+	}
 	proxyPort := b.engineProxyListenPort(profile)
-	up := enginePort > 0 &&
-		proxyPort > 0 &&
-		enginePort != proxyPort &&
-		checkEngineHealth(profile, client, enginePort)
+	valid := enginePort > 0 && proxyPort > 0 && enginePort != proxyPort
+	up := valid && checkEngineHealth(profile, client, enginePort)
+	if profile.Name == "ikllama" {
+		up = state.advertiseIKLlama(enginePort, valid, up)
+	}
 	if up {
 		b.registerService(noderec.RegisterParams{Service: profile.DiscoveryService, Port: proxyPort})
 		b.setProxyLocalBackend(b.engineProxyHandle(profile), profile.Name, enginePort, true)
@@ -213,6 +221,26 @@ func (b *Broker) reconcileAdvertiseEngine(profile engineProxyProfile, client *ht
 	}
 	b.unregisterService(profile.DiscoveryService)
 	b.setProxyLocalBackend(b.engineProxyHandle(profile), profile.Name, enginePort, false)
+}
+
+// Never publish a new port without a successful check. Explicit stops and
+// missing listeners bypass the transient health-probe allowance.
+func (s *engineProxyRuntime) advertiseIKLlama(port int, valid, healthy bool) bool {
+	if !valid || s.advertisedPort != port {
+		s.advertisedPort, s.probeMisses = 0, 0
+	}
+	if valid && healthy {
+		s.advertisedPort, s.probeMisses = port, 0
+		return true
+	}
+	if s.advertisedPort != 0 {
+		s.probeMisses++
+		if s.probeMisses < 3 {
+			return true
+		}
+		s.advertisedPort = 0
+	}
+	return false
 }
 
 // proxyLocalBackend is the node/set-local-backend payload: the loopback engine
@@ -310,6 +338,17 @@ func checkEngineHealth(profile engineProxyProfile, client *http.Client, port int
 // An enabled model-on-request engine remains a routing target while no model
 // is resident. The engine manager revalidates enabled intent on every request.
 func (b *Broker) reconcileRequestedModelEngine(profile engineProxyProfile) {
+	b.reconcileRequestedBackend(profile)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if manager := b.getEngineMgr(); manager != nil {
+		if models, rpcErr, err := manager.Call(ctx, "engine:models", nil); err == nil && rpcErr == nil {
+			b.publishLocalModelInventory(models)
+		}
+	}
+}
+
+func (b *Broker) reconcileRequestedBackend(profile engineProxyProfile) {
 	proxy := b.engineProxyHandle(profile)
 	manager := b.getEngineMgr()
 	if proxy == nil || manager == nil {
@@ -345,7 +384,5 @@ func (b *Broker) reconcileRequestedModelEngine(profile engineProxyProfile) {
 		b.unregisterService(profile.DiscoveryService)
 	}
 	b.callProxyManual(proxy, profile.Name, "node/set-local-backend", proxyLocalBackend{Engine: profile.Name, Host: "127.0.0.1", Port: status.Port, Healthy: status.Healthy, LoadOnRequest: available}, "local-backend")
-	if models, modelErr, err := manager.Call(ctx, "engine:models", nil); err == nil && modelErr == nil {
-		b.publishLocalModelInventory(models)
-	}
+
 }

@@ -4,9 +4,15 @@
 // Package enginesettings is the node-owned engine settings wire contract.
 package enginesettings
 
+import "nvpair-shared/gateway"
+
+const DefaultIdleMinutes = 15
+
 type Config struct {
-	ServerPort int `json:"serverPort"`
-	ProxyPort  int `json:"proxyPort"`
+	// Zero is an omitted legacy value. -1 disables PAIR's idle timer.
+	IdleMinutes int `json:"idleMinutes"`
+	ServerPort  int `json:"serverPort"`
+	ProxyPort   int `json:"proxyPort"`
 	// Arguments and leading environment assignments; excludes the executable
 	// and manifest-owned startup subcommand. Snapshot.Format identifies syntax.
 	LaunchText  string `json:"launchText"`
@@ -14,12 +20,13 @@ type Config struct {
 }
 
 type Request struct {
-	NodeID           string `json:"nodeId,omitempty"`
-	Engine           string `json:"engine"`
-	ExpectedRevision uint64 `json:"expectedRevision"`
-	RequestID        string `json:"requestId,omitempty"`
-	Settings         Config `json:"settings"`
-	Resolution       string `json:"resolution,omitempty"`
+	Gateway          *gateway.Command `json:"gateway,omitempty"`
+	NodeID           string           `json:"nodeId,omitempty"`
+	Engine           string           `json:"engine"`
+	ExpectedRevision uint64           `json:"expectedRevision"`
+	RequestID        string           `json:"requestId,omitempty"`
+	Settings         Config           `json:"settings"`
+	Resolution       string           `json:"resolution,omitempty"`
 	// Format is supplied only when migrating a saved full-command journal.
 	Format string `json:"format,omitempty"`
 	// Internal preview guard, overwritten by the broker from the authenticated

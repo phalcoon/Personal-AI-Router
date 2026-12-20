@@ -12,6 +12,18 @@ import (
 	settings "nvpair-shared/enginesettings"
 )
 
+// Basalt's discovery fallback overlaps the default vLLM proxy. Only a
+// configured service or a live, discovered server can claim that port.
+func configuredServerPort(launch settings.LaunchState) int {
+	if launch.Engine == "basalt" && !launch.Editable {
+		if launch.Running {
+			return launch.EffectivePort
+		}
+		return 0
+	}
+	return launch.ServerPort
+}
+
 type settingsReply struct {
 	ID     string          `json:"id"`
 	Result json.RawMessage `json:"result"`
@@ -95,7 +107,9 @@ func (m *Manager) handleSettingsMessage(ctx context.Context, msg *Message) bool 
 			ports := []port{}
 			for _, name := range m.exec.reg.Names() {
 				if launch, err := m.exec.LaunchSettings(name); err == nil {
-					ports = append(ports, port{name, launch.ServerPort})
+					if configured := configuredServerPort(launch); configured > 0 {
+						ports = append(ports, port{name, configured})
+					}
 				}
 			}
 			m.respondOrErr(msg, map[string]any{"engines": ports}, nil)
@@ -129,7 +143,7 @@ func (m *Manager) handleSettingsMessage(ctx context.Context, msg *Message) bool 
 			}
 		}()
 		return true
-	case "engine:remote-get-settings", "engine:remote-preview-settings", "engine:remote-apply-settings":
+	case "engine:remote-get-settings", "engine:remote-preview-settings", "engine:remote-apply-settings", "engine:remote-gateway-settings":
 		go m.remoteSettings(ctx, msg)
 		return true
 	}

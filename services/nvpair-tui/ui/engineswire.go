@@ -152,6 +152,8 @@ var modelWires = map[string]modelWire{
 		"delete": modelOnly("delete_model"),
 		"pull":   modelOnly("pull_model"),
 	},
+	engines.NameBasalt:  {"load": modelOnly("load_model"), "unload": modelOnly("unload_model")},
+	engines.NameIKLlama: {"load": modelOnly("load_model"), "unload": modelOnly("unload_model")},
 	// vLLM takes the model under "model" alone. It serves one model per
 	// process, so load restarts it on the model and unload stops it.
 	engines.NameVLLM: {

@@ -132,6 +132,9 @@ func (e *Executor) pullModelStream(ctx context.Context, engine, model string, pa
 	if err != nil {
 		return nil, err
 	}
+	if engine == "basalt" {
+		return e.pullBasalt(ctx, st, model)
+	}
 	act, ok := st.manifest.Actions[pullModelAction]
 	if !ok {
 		return nil, fmt.Errorf("engine %q has no action %q", engine, pullModelAction)

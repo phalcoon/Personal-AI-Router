@@ -162,6 +162,9 @@ type ProxyStatusResult struct {
 // client connection in listen mode so future per-session caches (auth
 // tokens, watched-resource cursors, etc.) don't bleed across clients.
 type Broker struct {
+	usage        *usageLedger
+	gatewayState gatewayCoordinator
+	activity     activityFeed
 	// settingsApplyMu serializes engine settings applies end to end, including
 	// the engine stop and restart. engineConfigMu guards only the journal and
 	// is released while an engine restarts, so this is what keeps two applies —
@@ -2201,9 +2204,12 @@ func (b *Broker) Serve(ctx context.Context) error {
 		slog.Warn("could not create data dir for workload history; running in-memory only", "err", err)
 	} else {
 		b.workloads.WithPersistence(p)
+		b.workloads.ManagedHistory()
 		if err := b.workloads.Load(); err != nil {
 			slog.Warn("failed to load persisted workload history", "path", p, "err", err)
 		}
+		stopUsage := b.startUsage(ctx, filepath.Join(filepath.Dir(p), "usage.json"))
+		defer stopUsage()
 		stopFlusher := b.runWorkloadHistoryFlusher(ctx)
 		defer stopFlusher()
 	}
@@ -2218,6 +2224,7 @@ func (b *Broker) Serve(ctx context.Context) error {
 	// as in-flight. Independent of persistence above: it guards the live set.
 	go b.runStaleWorkloadSweep(ctx)
 	go b.refreshEngineSettings(ctx)
+	go b.refreshGateway(ctx)
 
 	// The scanner is the broker's core worker. Its supervisor's first
 	// spawn is synchronous so a hard startup failure stays fatal — the
@@ -2350,7 +2357,7 @@ func (b *Broker) Serve(ctx context.Context) error {
 	// startup attempts have established either readiness or a terminal outcome.
 	// This prevents a restored engine from taking a persisted proxy port before
 	// the broker can resolve ownership.
-	availabilityRunners := []func(context.Context){b.runAutoAdvertise, b.runAutoAdvertiseLMStudio}
+	availabilityRunners := []func(context.Context){b.runAutoAdvertise, b.runAutoAdvertiseLMStudio, b.runIdleInventory}
 	for _, profile := range engineProxyProfiles {
 		if !b.proxyEnabled(profile) {
 			continue
@@ -2703,6 +2710,16 @@ var proxyWorkloadMethods = map[string]bool{
 // still happens with no manager supervised (the broadcast simply doesn't).
 func (b *Broker) routeProxyWorkload(method string, params json.RawMessage) {
 	stamped := stampNodeID(params, b.nodeID)
+	if method != "workloads:remove" {
+		var ok bool
+		stamped, ok = workloadstore.LifecycleMetadata(stamped)
+		if !ok {
+			return
+		}
+		if b.usage != nil {
+			b.recordUsage(stamped)
+		}
+	}
 	// Update the authoritative store (and echo to clients / fan to the
 	// scheduler) BEFORE forwarding to the workload-manager, so the store is
 	// never staler than what the manager has broadcast. Rehydration snapshots
@@ -3035,11 +3052,15 @@ func (b *Broker) removeScannerNode(node EnrichedNode) {
 // invokes on the manager's reader goroutine for every notification it emits
 // on stdout. The manager translates peer-origin lifecycle events into
 // workloads:upsert and peer-origin removals into workloads:remove (spec
-// 7.0); those are relayed to subscribed clients verbatim. Its startup
+// 7.0); lifecycle metadata is filtered before fan-out. Its startup
 // "ready" (and anything else) is internal and dropped.
 func (b *Broker) forwardWorkloadManagerNotification(method string, params json.RawMessage) {
 	switch method {
-	case "workloads:upsert", "workloads:remove":
+	case "workloads:upsert":
+		if clean, ok := workloadstore.LifecycleMetadata(params); ok {
+			b.emitWorkloadEvent(method, clean)
+		}
+	case "workloads:remove":
 		b.emitWorkloadEvent(method, params)
 	default:
 		slog.Debug("ignoring workload-manager notification", "method", method)
@@ -3088,6 +3109,12 @@ var noSightingGuard time.Time
 func (b *Broker) emitWorkloadEventProvenance(method string, params json.RawMessage, inferred bool, unchangedSince time.Time) {
 	b.workloadEmitMu.Lock()
 	defer b.workloadEmitMu.Unlock()
+	if method == "workloads:upsert" && b.usage != nil {
+		if removal := b.expiredJob(params); removal != nil {
+			method = "workloads:remove"
+			params = removal
+		}
+	}
 
 	if !b.applyWorkloadEvent(method, params, inferred, unchangedSince) {
 		return
@@ -3419,6 +3446,10 @@ func (b *Broker) handleMessage(msg *Message) {
 	}
 
 	switch msg.Method {
+	case "gateway:manage":
+		go b.handleGateway(msg)
+	case "engine:remote-gateway-settings":
+		_ = b.codec.RespondError(msg.ID, -32601, "private gateway method")
 	case "engine:get-settings", "engine:preview-settings", "engine:apply-settings":
 		go b.handleEngineSettings(msg)
 	case "ping":

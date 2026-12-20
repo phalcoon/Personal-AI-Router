@@ -12,6 +12,7 @@ import (
 	"mime"
 	"net/http"
 	"nvpair-shared/modelrequest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -184,6 +185,10 @@ func (f *facade) invalidatePreparedModel() {
 }
 
 func (f *facade) requestModelPreparation(ctx context.Context, model string) error {
+	return f.modelOperation(ctx, model, false)
+}
+
+func (f *facade) modelOperation(ctx context.Context, model string, unload bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -201,7 +206,7 @@ func (f *facade) requestModelPreparation(ctx context.Context, model string) erro
 	relay.pending[id] = reply
 	relay.mu.Unlock()
 	defer func() { relay.mu.Lock(); delete(relay.pending, id); relay.mu.Unlock() }()
-	request := modelrequest.Preparation{ID: id, Engine: f.profile.Name, Model: model}
+	request := modelrequest.Preparation{ID: id, Engine: f.profile.Name, Model: model, IdleUnload: unload}
 	if err := f.host.codec.Notify(modelrequest.Request, request); err != nil {
 		return err
 	}
@@ -214,7 +219,7 @@ func (f *facade) requestModelPreparation(ctx context.Context, model string) erro
 		if result.Error != "" {
 			return modelPreparationFailure{status: result.Status, message: result.Error}
 		}
-		if result.Port != f.currentLocalBackend().Port {
+		if !unload && result.Port != f.currentLocalBackend().Port {
 			return errors.New("engine port changed while preparing the model")
 		}
 		return nil
@@ -225,6 +230,15 @@ func (f *facade) requestModelPreparation(ctx context.Context, model string) erro
 }
 
 func (p *Proxy) handleModelPrepared(msg *Message) bool {
+	if msg.Method == modelrequest.IdleCheck && msg.IsNotification() {
+		var check modelrequest.IdleInventory
+		if json.Unmarshal(msg.Params, &check) == nil {
+			if f := p.facadeFor(check.Engine); f != nil {
+				f.checkIdle(check)
+			}
+		}
+		return true
+	}
 	if msg.Method == modelrequest.Reset && msg.IsNotification() {
 		for _, f := range p.enabledFacades() {
 			f.invalidatePreparedModel()
@@ -324,30 +338,39 @@ func (b *modelResponseBody) Read(p []byte) (int, error) {
 func (b *modelResponseBody) Close() error { defer b.release(); return b.ReadCloser.Close() }
 
 func (f *facade) requestTransport(next http.RoundTripper, r *http.Request, model string) http.RoundTripper {
-	if !f.profile.LoadOnRequest || model == "" || !isInferenceRequest(f.profile, r.Method, r.URL.Path) {
+	if !isInferenceRequest(f.profile, r.Method, r.URL.Path) {
 		return next
 	}
 	backend := f.currentLocalBackend()
-	if !backend.LoadOnRequest {
-		return next
-	}
+
 	target, ok := f.localBackendTarget()
 	if !ok || target.Host != r.URL.Host {
 		return next
+	}
+	if !f.profile.LoadOnRequest || !backend.LoadOnRequest || model == "" {
+		return idleTransport{next: f.observeInference(next, model), idle: &f.idle}
 	}
 	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	// Native requests still hold the model until their responses finish, even
 	// when their origin or content type forbids automatic model preparation.
 	skipPreparation := len(r.Header.Values("Origin")) != 0 || err != nil || contentType != "application/json"
-	return prepareModelTransport{next: next, facade: f, model: model, skipPreparation: skipPreparation}
+	prepared := prepareModelTransport{next: next, facade: f, model: model, skipPreparation: skipPreparation}
+	return idleTransport{next: f.observeInference(prepared, model), idle: &f.idle}
 }
 
-func (f *facade) requestTransportForCandidate(c candidate, r *http.Request, model string) http.RoundTripper {
+func (f *facade) requestTransportForCandidate(c candidate, r *http.Request, model string, body []byte) http.RoundTripper {
 	next := http.RoundTripper(f.host.candidateTransport(c))
 	copy := r.Clone(r.Context())
 	copy.URL.Scheme = c.url.Scheme
 	copy.URL.Host = c.url.Host
-	return f.requestTransport(next, copy, model)
+	if c.peerUUID == "" {
+		next = f.reasoningTransport(next, copy, model, body)
+	}
+	transport := f.requestTransport(next, copy, model)
+	if c.peerUUID == "" && c.gatewayModel != "" {
+		return f.guardMemory(transport, model)
+	}
+	return transport
 }
 
 type modelPreparationFailure struct {
@@ -410,9 +433,9 @@ func (f *facade) setLocalModelInventory(inventory modelrequest.LocalInventory) e
 		return errors.New("invalid local engine port")
 	}
 	if inventory.Models == nil && f.localInventory != nil {
-		inventory.Models = append([]string{}, f.localInventory.Models...)
+		inventory.Models = slices.Clone(f.localInventory.Models)
 	} else {
-		inventory.Models = append([]string{}, inventory.Models...)
+		inventory.Models = slices.Clone(inventory.Models)
 	}
 	previous := f.currentLocalBackend()
 	if lifecycleOnly {

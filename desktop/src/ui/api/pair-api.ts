@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { type IEngineApi, createEngineApi } from '@/ui/api/engine-api'
+import type { GatewayCommand, GatewayStatus } from '@/shared/types/gateway'
 import type { PreloadServiceTransport as ServiceTransport } from '@/shared/types/service-bridge'
 import type {
     AvailableNode,
@@ -113,6 +114,7 @@ export interface IMetricsApi {
  * Backed by the Electron preload service transport.
  */
 export interface IPairApi {
+    gateway(command: GatewayCommand): Promise<GatewayStatus>
     app: IAppApi
     connection: IConnectionApi
     nodes: INodesApi
@@ -169,6 +171,7 @@ export function createPairApi(transport: ServiceTransport): IPairApi {
             onNodesChanged: cb => transport.subscribePush('discovery:nodes-changed', cb)
         },
         engines: createEngineApi(transport),
+        gateway: command => transport.invoke('gateway:manage', command),
         workloads: {
             getInitial: () => transport.invoke('workloads:get-initial'),
             onUpsert: cb => transport.subscribePush('workloads:upsert', cb),

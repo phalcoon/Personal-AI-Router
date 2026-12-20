@@ -15,7 +15,9 @@ export const WELCOME_ENGINE_DEFAULT_SELECTED: Record<EngineType, boolean> = {
     ollama: true,
     'lm-studio': true,
     'llama-cpp': true,
-    vllm: true
+    vllm: true,
+    basalt: false,
+    'ik-llama': false
 }
 
 export function getWelcomeEngineCandidates(os: PlatformDisplayName): EngineType[] {

@@ -102,6 +102,10 @@ func gpuMemoryFromQuery(out string) (total, free int64, ok bool) {
 // tool-call parser both read it, so it must return the same result on every
 // call; a start builds it with sync.OnceValues.
 func applyAutoLaunch(ctx context.Context, engine string, rt Runtime, command launchCommand, hub string, fetch hfModelFetcher) launchCommand {
+	if engine == "ikllama" && len(rt.IKDrafts) > 0 {
+		command.Args = slices.Concat(command.Args, planIKDraft(command.Args, rt.IKDrafts))
+		return command
+	}
 	if rt.AutoLaunch == nil || rt.AutoLaunch.Kind != autoLaunchHFContext {
 		return command
 	}
@@ -124,6 +128,33 @@ func applyAutoLaunch(ctx context.Context, engine string, rt Runtime, command lau
 	slog.Info("engine launch adjusted for the model and GPU", "engine", engine, "added_args", extra, "reason", note)
 	command.Args = slices.Concat(command.Args, extra)
 	return command
+}
+
+type IKDraft struct {
+	Path      string `json:"path"`
+	MaxTokens int    `json:"max_tokens"`
+}
+
+func planIKDraft(args []string, drafts map[string]IKDraft) []string {
+	model, ok := launchFlagValue(args, "--model")
+	if !ok || !filepath.IsAbs(model) || slices.Contains(args, "--") {
+		return nil
+	}
+	d, ok := drafts[model]
+	if !ok || d.MaxTokens < 1 || d.MaxTokens > 8 || !filepath.IsAbs(d.Path) ||
+		!strings.EqualFold(filepath.Ext(d.Path), ".gguf") || filepath.Clean(model) == filepath.Clean(d.Path) {
+		return nil
+	}
+	for _, flag := range []string{"--model-draft", "-md", "--spec-type", "-m"} {
+		if _, set := launchFlagValue(args, flag); set {
+			return nil
+		}
+	}
+	if info, err := os.Stat(d.Path); err != nil || !info.Mode().IsRegular() {
+		slog.Warn("ik-llama draft unavailable, starting without speculation")
+		return nil
+	}
+	return []string{"--model-draft", d.Path, "--spec-type", fmt.Sprintf("mtp:n_max=%d,p_min=0.0", d.MaxTokens)}
 }
 
 // planMaxNumSeqs returns --max-num-seqs with the manifest's limit, unless the

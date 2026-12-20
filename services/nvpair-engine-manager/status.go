@@ -61,6 +61,12 @@ func (e *Executor) Detect(engine string) (bool, error) {
 // detectPath observes the filesystem without publishing a partial state. A
 // passive status check applies this result together with its port observation.
 func detectPath(st *engineState) (bool, string) {
+	if st.manifest != nil && st.manifest.Engine == "basalt" {
+		if path := basaltInstallation(st); path != "" {
+			return true, path
+		}
+		return false, ""
+	}
 	installed := false
 	binPath := ""
 	for _, p := range st.plat.Detect {
@@ -185,6 +191,9 @@ func (e *Executor) GetInstalled() []EngineStatus {
 			// cannot be installed or run here, so it is not offered at all.
 			continue
 		}
+		if name == "ikllama" && !status.Installed {
+			continue
+		}
 		out = append(out, status)
 	}
 	return out
@@ -239,14 +248,14 @@ func statusLocked(engine string, st *engineState, enabled bool) EngineStatus {
 // operation or another state update ran in the meantime. Concurrent readers of
 // the same port and revision wait on one probe.
 func (e *Executor) refreshPassiveStatus(engine string, st *engineState, key statusProbeKey, run *statusProbeRun) {
-	defer func() {
+	defer func(key statusProbeKey) {
 		st.mu.Lock()
 		if st.statusRuns[key] == run {
 			delete(st.statusRuns, key)
 		}
 		close(run.done)
 		st.mu.Unlock()
-	}()
+	}(key)
 	defer run.cancel()
 	ctx := run.ctx
 
@@ -257,12 +266,16 @@ func (e *Executor) refreshPassiveStatus(engine string, st *engineState, key stat
 		return
 	}
 	running, adopted, proc := st.running, st.adopted, st.proc
+	defaultPort := st.port
 	ready := st.plat.Runtime.Ready
 	mode := st.plat.Runtime.modeOrDefault()
 	st.mu.Unlock()
 
 	pathInstalled, binPath := detectPath(st)
-	checkPresence := pathInstalled || mode == "process"
+	if engine == "basalt" && key.port == defaultPort && proc == nil && (!running || adopted) {
+		key.port = e.basaltPort(ctx, st, key.port, binPath, false)
+	}
+	checkPresence := pathInstalled || mode == "process" || engine == "basalt"
 	checkPresence = checkPresence && key.port != 0 && ready != nil && proc == nil && (!running || adopted)
 	var listener listenerProbeResult
 	var identified, refusedConfirmed bool
@@ -333,6 +346,18 @@ func (e *Executor) refreshPassiveStatus(engine string, st *engineState, key stat
 			}
 		case !identified && listener == listenerProbeReachable && running && adopted:
 			emit = before.Healthy
+			if engine == "basalt" {
+				// A reused port must never advertise an unrelated server as Basalt.
+				st.running, st.healthy, st.adopted = false, false, false
+				if st.healthStop != nil {
+					st.healthStop()
+					st.healthStop = nil
+				}
+				if !pathInstalled {
+					st.binPath = ""
+				}
+				break
+			}
 			// A live listener that no longer identifies as this engine is
 			// unhealthy, but its port must not be treated as free.
 			st.installed = true
@@ -376,7 +401,7 @@ func (e *Executor) reconcilePresence(ctx context.Context, engine string, st *eng
 	// A command-mode engine needs its control CLI. A compatible HTTP endpoint
 	// alone (for example another OpenAI server on LM Studio's port) is not an
 	// installation and must not suppress the installer.
-	if !pathInstalled && st.plat.Runtime.modeOrDefault() != "process" {
+	if engine != "basalt" && !pathInstalled && st.plat.Runtime.modeOrDefault() != "process" {
 		return presenceResult{}
 	}
 

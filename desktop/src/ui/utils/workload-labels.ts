@@ -9,6 +9,7 @@ import type { Workload } from '@/shared/types/workloads'
  * `startedAt`, not by its state.
  */
 export function workloadNodeLabel(workload: Pick<Workload, 'state' | 'startedAt'>): string {
+    if (workload.state === 'queued') return 'Waiting on'
     if (workload.state === 'running') return 'Running on'
     return workload.startedAt === null ? 'Sent to' : 'Ran on'
 }

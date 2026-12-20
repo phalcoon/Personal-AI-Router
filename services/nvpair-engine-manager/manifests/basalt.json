@@ -1,0 +1,96 @@
+{
+  "$schema": "../manifest.schema.json",
+  "engine": "basalt",
+  "display_name": "Basalt",
+  "manifest_version": 1,
+  "models_dir": "~/.config/basalt",
+  "detect": [
+    "~/.config/systemd/user/basalt.service"
+  ],
+  "runtime": {
+    "port": 8000,
+    "bind": "127.0.0.1",
+    "ready": {
+      "http": "http://127.0.0.1:{port}/props",
+      "status": 200,
+      "timeout_s": 300,
+      "json_match": { "field": "basalt.version", "nonempty": true }
+    },
+    "health": {
+      "http": "http://127.0.0.1:{port}/props",
+      "json_match": { "field": "basalt.version", "nonempty": true },
+      "status": 200,
+      "interval_s": 5
+    },
+    "mode": "command",
+    "start": [
+      [
+        "systemctl",
+        "--user",
+        "start",
+        "basalt.service"
+      ]
+    ],
+    "stop": {
+      "cmd": [
+        "systemctl",
+        "--user",
+        "stop",
+        "basalt.service"
+      ],
+      "grace_s": 60
+    }
+  },
+  "platforms": {
+    "linux/amd64": {},
+    "linux/arm64": {},
+    "windows/amd64": {},
+    "windows/arm64": {}
+  },
+  "actions": {
+    "list_models": {
+      "http": {
+        "method": "GET",
+        "path": "/v1/models"
+      },
+      "result": {
+        "array": "data",
+        "field": "id"
+      }
+    },
+    "loaded_models": {
+      "http": {
+        "method": "GET",
+        "path": "/v1/models"
+      },
+      "result": {
+        "array": "data",
+        "field": "id",
+        "match": {
+          "field": "status.value",
+          "in": [
+            "loaded"
+          ]
+        }
+      }
+    },
+    "load_model": {
+      "http": {
+        "method": "POST",
+        "path": "/v1/load",
+        "body_schema": {
+          "model": "string"
+        }
+      }
+    },
+    "unload_model": {
+      "http": {
+        "method": "POST",
+        "path": "/v1/unload",
+        "body_schema": {
+          "model": "string"
+        }
+      }
+    }
+  }
+}

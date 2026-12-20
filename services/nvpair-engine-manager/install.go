@@ -40,6 +40,9 @@ func (e *Executor) Install(ctx context.Context, engine string) error {
 	st.mu.Lock()
 	port := st.port
 	st.mu.Unlock()
+	if engine == "basalt" {
+		port = e.basaltPort(ctx, st, port, "", true)
+	}
 	presence := e.reconcilePresence(ctx, engine, st, false, port, false)
 	if presence.Identified {
 		// A healthy service is already present even though no managed binary
@@ -50,10 +53,20 @@ func (e *Executor) Install(ctx context.Context, engine string) error {
 		e.emitInstallProgress(engine, "already-installed", 100)
 		return nil
 	}
-	if presence.Occupied && st.plat.Runtime.modeOrDefault() == "process" {
+	if presence.Occupied && (st.plat.Runtime.modeOrDefault() == "process" || engine == "basalt") {
 		err := fmt.Errorf("cannot install engine %q for port %d: the port is occupied by a service that did not identify as %s; use the existing service or choose another port", engine, port, st.manifest.DisplayName)
 		e.reportInstallFailed(engine, err)
 		return err
+	}
+	if engine == "basalt" {
+		if err := e.installBasalt(ctx, st); err != nil {
+			e.reportInstallFailed(engine, err)
+			return err
+		}
+		e.reporter.clear(installFailedID(engine))
+		e.emitInstallProgress(engine, "done", 100)
+		e.emitState(engine)
+		return nil
 	}
 	inst := st.plat.Install
 	if inst == nil {

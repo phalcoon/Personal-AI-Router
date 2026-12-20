@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { create } from 'zustand'
+import { useMemo } from 'react'
+import { displayJobs, type SlotSample } from '@/ui/utils/queue'
 import { useShallow } from 'zustand/react/shallow'
 import type { Workload } from '@/shared/types/workloads'
 import deepEqual from '@/ui/utils/deep-equal'
@@ -139,6 +141,19 @@ export const useWorkloadsStore = create<WorkloadsStore>((set, get) => ({
     }
 }))
 
+const useSlots = create<Map<string, SlotSample>>(() => new Map())
+
+export function updateSlots(node: string, frame?: SlotSample) {
+    const samples = useSlots.getState()
+    const old = samples.get(node)
+    if (old?.slots === frame?.slots && old?.busy === frame?.busy && old?.queued === frame?.queued)
+        return
+    const next = new Map(samples)
+    if (frame?.slots) next.set(node, { slots: frame.slots, busy: frame.busy, queued: frame.queued })
+    else next.delete(node)
+    useSlots.setState(next, true)
+}
+
 export function useActiveWorkloads(): Workload[] {
     return useWorkloadsStore(
         useShallow(state => {
@@ -157,23 +172,15 @@ export function useActiveWorkloads(): Workload[] {
     )
 }
 
-export function useAssignedWorkloads(): Workload[] {
-    return useWorkloadsStore(
-        useShallow(state => {
-            const result: Workload[] = []
-            for (const w of state.workloads.values()) {
-                if (
-                    (workloadExecutionNodeId(w) !== null && w.state === 'running') ||
-                    w.state === 'queued'
-                )
-                    result.push(w)
-            }
-            return result.sort((a, b) => {
-                const stateDiff = stateOrder[a.state] - stateOrder[b.state]
-                if (stateDiff !== 0) return stateDiff
-                return (a.startedAt ?? 0) - (b.startedAt ?? 0)
-            })
-        })
+export function useDisplayedJobs() {
+    const active = useActiveWorkloads()
+    const samples = useSlots()
+    return useMemo(
+        () =>
+            displayJobs(active, samples).sort(
+                (a, b) => stateOrder[a.state] - stateOrder[b.state] || a.createdAt - b.createdAt
+            ),
+        [active, samples]
     )
 }
 

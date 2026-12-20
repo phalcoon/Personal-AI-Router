@@ -59,6 +59,37 @@ export const EngineCapabilities: Record<EngineType, EngineCaps> = {
             url: 'https://huggingface.co/models?library=gguf'
         }
     },
+    basalt: {
+        hasModelPull: true,
+        hasExpiry: false,
+        hasEject: true,
+        hasInstall: ['win32', 'linux'],
+        hasEnginePort: true,
+        hasInstallPath: false,
+        hasProxyWebUI: false,
+        hasPreferredNode: false,
+        hasCrashAlert: false,
+        hasModelSearchOnlyWhenRunning: true,
+        hasDeleteModel: true,
+        restartsOnModelDelete: true,
+        deleteBlockedWhileLoaded: true,
+        engineHub: { label: 'Basalt', url: 'https://huggingface.co/models?search=basalt' }
+    },
+    'ik-llama': {
+        hasModelPull: false,
+        hasExpiry: false,
+        hasEject: true,
+        hasInstall: [],
+        hasEnginePort: true,
+        hasInstallPath: false,
+        hasProxyWebUI: false,
+        hasPreferredNode: false,
+        hasCrashAlert: false,
+        hasModelSearchOnlyWhenRunning: false,
+        hasDeleteModel: false,
+        loadRestartsEngine: true,
+        engineHub: { label: 'ik-llama', url: 'https://github.com/ikawrakow/ik_llama.cpp' }
+    },
     vllm: {
         hasExpiry: false,
         // vLLM serves one model per process and cannot drop it while running, so

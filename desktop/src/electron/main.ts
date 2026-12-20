@@ -8,6 +8,7 @@ import { buildCspHeader } from '@/electron/csp'
 import { registerApplicationIconMenu } from '@/electron/application-icon-menu'
 import {
     createOverviewWindow,
+    getOverviewWindow,
     onOverviewFirstShown,
     refreshDockVisibility
 } from '@/electron/window'
@@ -40,7 +41,6 @@ import { startEventLoopMonitor } from '@/electron/event-loop-monitor'
 const gotTheLock = app.requestSingleInstanceLock()
 const exitRequested = process.argv.includes(APP_EXIT_ARGUMENT)
 
-app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
 // app.commandLine.appendSwitch('disable-features', 'NvidiaVpSuperResolution')
 app.commandLine.appendSwitch('enable-logging')
 app.commandLine.appendSwitch('disable-http-cache')
@@ -145,9 +145,16 @@ if (!gotTheLock || exitRequested) {
             registerWindowShortcuts(window)
         })
 
-        session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-            callback(permission === 'media')
-        })
+        session.defaultSession.setPermissionRequestHandler(
+            (contents, permission, callback, details) => {
+                callback(
+                    permission === 'media' ||
+                        (permission === 'fullscreen' &&
+                            details.isMainFrame &&
+                            contents === getOverviewWindow()?.webContents)
+                )
+            }
+        )
 
         session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
             const isHtml =

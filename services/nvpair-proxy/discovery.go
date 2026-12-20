@@ -31,7 +31,9 @@ var uuidFromTXT = discovery.UUIDFromTXT
 // Node is the proxy's routable view of a node. It adds a canonical dialable IP
 // field over the discovered node shape.
 type Node struct {
-	// Local is set only by the broker-owned local inventory projection, never by JSON.
+	// Legacy union inventories cannot establish per-engine gateway ownership.
+	unattributed bool
+	// Only owned inventory or a broker-verified local record can set Local.
 	Local bool `json:"-"`
 
 	ID        string   `json:"id"`
@@ -165,9 +167,10 @@ func (d *Discovery) SetSubscribed(nodes []Node) (discovered, updated, removed []
 // identity — the fields a consumer dials or renders. A change in any of them
 // warrants a node/updated.
 func nodeEqual(a, b Node) bool {
-	return a.ID == b.ID && a.Host == b.Host && a.Port == b.Port && a.IP == b.IP &&
+	return a.Local == b.Local && a.ClusterUUID == b.ClusterUUID &&
+		a.ID == b.ID && a.Host == b.Host && a.Port == b.Port && a.IP == b.IP &&
 		slices.Equal(a.Addresses, b.Addresses) && slices.Equal(a.TXT, b.TXT) &&
-		slices.Equal(a.Models, b.Models)
+		a.unattributed == b.unattributed && (a.Models == nil) == (b.Models == nil) && slices.Equal(a.Models, b.Models)
 }
 
 func (d *Discovery) AddManual(node Node) (added bool) {
@@ -199,7 +202,7 @@ func (d *Discovery) SetLocal(node Node) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	node.Local = true
-	node.Models = append([]string{}, node.Models...)
+	node.Models = slices.Clone(node.Models)
 	d.localNode = &node
 }
 

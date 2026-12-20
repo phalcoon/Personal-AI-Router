@@ -112,7 +112,7 @@ func TestBundledLlamaCPP_DisablesCORSByDefault(t *testing.T) {
 func TestBundledManifests_DeclareReviewedNetworkingControls(t *testing.T) {
 	reg := loadWithOverrides(t, t.TempDir())
 	// Adding a bundled engine requires an explicit networking review and cases.
-	wantEngines := []string{"llamacpp", "lmstudio", "ollama", "vllm"}
+	wantEngines := []string{"basalt", "ikllama", "llamacpp", "lmstudio", "ollama", "vllm"}
 	names := reg.Names()
 	slices.Sort(names)
 	assert.Equal(t, wantEngines, names, "review networking controls for every bundled engine")
@@ -123,6 +123,13 @@ func TestBundledManifests_DeclareReviewedNetworkingControls(t *testing.T) {
 				e := settingsExecutor(t, config.Runtime.modeOrDefault() == "command")
 				graftPlatform(t, e, config)
 				policy := config.Runtime.EditableLaunch
+				if name == "basalt" {
+					require.Nil(t, policy, "systemd unit arguments must not be remotely editable")
+					require.Equal(t, [][]string{{"systemctl", "--user", "start", "basalt.service"}}, config.Runtime.Start)
+					require.Equal(t, []string{"systemctl", "--user", "stop", "basalt.service"}, config.Runtime.Stop.Cmd)
+					require.Equal(t, "127.0.0.1", config.Runtime.Bind)
+					return
+				}
 				require.NotNil(t, policy, "missing reviewed networking controls")
 				var valid, invalid []string
 				switch name {
@@ -131,12 +138,14 @@ func TestBundledManifests_DeclareReviewedNetworkingControls(t *testing.T) {
 					valid = []string{"--port 23456", "--port=23456", "-p 23456", "-p23456", "-p=23456", `"-p" "23456"`, "--port 23456 -p23456", "-- -p23456"}
 					invalid = []string{"-p0", "-p65536", "-p", "-pno", "--port 23456 -p23457", "-vp23456", "-vp=23456", "--bind 0.0.0.0", "--bind=::", "LMS_SERVER_HOST=0.0.0.0", "--cors=false", "--cors=true", "--cors=", "-- --bind 0.0.0.0"}
 				case "llamacpp":
-					require.Equal(t, []string{"--sleep-idle-seconds", "300"}, policy.FixedArgs, "llama.cpp idle sleep policy is not fixed")
+					require.Empty(t, policy.FixedArgs, "PAIR owns idle unloading")
 					require.Equal(t, []LaunchControl{{Value: "{server.host}", Flags: []string{"--host"}}, {Value: "{server.port}", Flags: []string{"--port"}}, {Value: "{cors.origins}", Flags: []string{"--cors-origins"}}}, policy.Controls, "incomplete llama.cpp controls")
 					valid = []string{"--host 127.0.0.1 --port 23456", "--host=127.0.0.1 --port=23456", "--port 23456 --cors-origins https://example.test"}
 					invalid = []string{"--host 0.0.0.0", "--host=::", "--port 0", "--port 65536", "--port", "--cors-origins=*", "--port 23456 --port 23457", "-- --host 0.0.0.0"}
-				case "vllm":
-					require.Equal(t, []string{"serve"}, policy.FixedArgs, "vLLM startup subcommand is not fixed")
+				case "ikllama", "vllm":
+					if name == "vllm" {
+						require.Equal(t, []string{"serve"}, policy.FixedArgs, "vLLM startup subcommand is not fixed")
+					}
 					require.Equal(t, []LaunchControl{{Value: "{server.host}", Flags: []string{"--host"}}, {Value: "{server.port}", Flags: []string{"--port"}}}, policy.Controls, "incomplete vLLM controls")
 					valid = []string{"--host 127.0.0.1 --port 23456", "--host=127.0.0.1 --port=23456", "--port 23456 --model Qwen/Qwen2.5-0.5B-Instruct"}
 					invalid = []string{"--host 0.0.0.0", "--host=::", "--port 0", "--port 65536", "--port", "--port 23456 --port 23457", "-- --host 0.0.0.0"}

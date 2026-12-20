@@ -6,6 +6,8 @@ package main
 import (
 	"encoding/json"
 	"log/slog"
+
+	"nvpair-shared/jobmetrics"
 )
 
 // workload is the subset of the workload-manager Workload object (WM spec §6)
@@ -100,7 +102,7 @@ func (m *Manager) applyUpsert(params json.RawMessage) bool {
 	if w.ID == "" {
 		return false
 	}
-	key := wlKey{origin: w.OriginatedFrom, engine: w.Engine, runID: w.RunID, id: w.ID}
+	key := wlKey{origin: w.OriginatedFrom, engine: jobmetrics.IdentityEngine(w.Engine, w.RunID, w.ID), runID: w.RunID, id: w.ID}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()

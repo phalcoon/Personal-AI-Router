@@ -8,6 +8,19 @@ SPDX-License-Identifier: Apache-2.0
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Security Policy](https://img.shields.io/badge/security-policy-green.svg)](SECURITY.md)
 
+## PAIR Cluster Edition
+
+This community fork adds a shared OpenAI-compatible gateway, per-application
+keys, model aliases, and routing based on measured performance. The desktop
+shows queued and running jobs, live engine activity, usage, and the last
+benchmark for each model on each node. The fork also adds Basalt discovery,
+installation and model management, and Linux ik-llama integration.
+
+This fork starts at **Cluster Edition 1.3.0**. Build this checkout on each node
+that will participate. NVIDIA's upstream installers do not include these
+extensions. See the [cluster setup guide](docs/cluster-gateway.md) for engine
+requirements, client configuration, and scheduling behavior.
+
 NVIDIA Personal AI Router (PAIR), shown as **NVIDIA PAIR** once installed, is a
 local inference router for a group of compatible computers on the same network. It discovers participating nodes,
 manages supported inference engines, and presents local proxy endpoints for
@@ -38,7 +51,7 @@ one, and both report live GPU and memory use throughout.
 | **Architectures** | x64 and arm64 on all three. Windows on ARM is experimental. |
 | **Installers** | Windows `.exe`; Linux `.deb`; macOS `.dmg`. On other Linux distributions, [build from source](docs/building.mdx). |
 | **Mixing nodes** | Windows, Linux, and macOS nodes can all be paired with each other |
-| **Inference engines** | Ollama, LM Studio, llama.cpp, and vLLM (Linux with an NVIDIA GPU, or Apple Silicon macOS) |
+| **Inference engines** | Ollama, LM Studio, llama.cpp, vLLM (Linux with an NVIDIA GPU, or Apple Silicon macOS), Basalt on compatible NVIDIA systems, and ik-llama on Linux |
 
 **PAIR running on a machine does not mean an engine will.** PAIR itself runs on
 any supported Windows, Linux, or macOS machine. Each engine sets its own requirements
@@ -51,14 +64,21 @@ nodes it already knows hold the model.
 
 ## Quick start
 
-Download a released build and use the desktop application. That is the path we
-recommend and the one the rest of this guide assumes. Building from source and
-the terminal interface both exist for good reasons — changing PAIR, and machines
-with no desktop — but neither is the ordinary way in. Those are covered in
-[Building and running PAIR from source](docs/building.mdx) and
-[Terminal interface](docs/terminal-interface.mdx).
+Install Git, Node.js 25.5 or newer, Go 1.25 or newer, and jq. From the
+root of **this fork**, run the following to start the desktop and its services.
 
-### Download a release
+```sh
+cd desktop
+npm ci
+npm start
+```
+
+For headless nodes, see [building the services](docs/building.mdx#build-the-services-alone)
+and the [terminal interface](docs/terminal-interface.mdx). Use the same fork
+checkout in place of any upstream clone in those instructions. Pair the nodes
+before [setting up the gateway](docs/cluster-gateway.md).
+
+### Download an upstream release
 
 A released installer is signed, sets up the background services and the desktop
 application together, and adds the firewall rules PAIR needs on Windows. It also
@@ -269,16 +289,17 @@ Component references, for when you already know what you are looking for:
 - [Desktop application](desktop/README.md) — working in the application, and from
   there its architecture, contracts, and CLI documentation
 
-## Releases
+## Upstream releases
 
 See the [releases page](https://github.com/NVIDIA/Personal-AI-Router/releases)
 for what changed in each release.
 
-## Roadmap
+## Upstream roadmap
 
-These are features we want to add to PAIR. This list is a direction for the
-project, not a commitment to delivery or implementation order. Community
-feedback and contributions will help shape priorities.
+This checklist reflects the upstream project at the fork point. Cluster
+Edition already includes cross-engine routing, request queuing and
+clients without local engines. See the [gateway guide](docs/cluster-gateway.md)
+for the behavior of this build.
 
 ### Platform support
 
@@ -309,9 +330,9 @@ feedback and contributions will help shape priorities.
 - [x] Configure engine launch options and environment variables from PAIR.
 - [ ] Stability and reliability improvements informed by real-world use.
 
-Have a feature request or a workflow you want PAIR to support? Open an
-[issue](https://github.com/NVIDIA/Personal-AI-Router/issues) and tell us how you
-would use it.
+Use the [upstream issue tracker](https://github.com/NVIDIA/Personal-AI-Router/issues)
+for upstream features. Report fork-specific problems in this fork and
+remove private addresses, keys, prompts and node identifiers from examples.
 
 ## Development Team
 

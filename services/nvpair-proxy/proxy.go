@@ -33,6 +33,7 @@ import (
 	"nvpair-shared/clustertrust"
 	"nvpair-shared/cors"
 	"nvpair-shared/engines"
+	"nvpair-shared/jobmetrics"
 	"nvpair-shared/modelrequest"
 	"nvpair-shared/netmon"
 	"nvpair-shared/netpick"
@@ -182,18 +183,19 @@ func isInferenceRequest(p engineProfile, method, path string) bool {
 // Pointer fields serialize as JSON null when unset, matching the spec's
 // nullable columns.
 type Workload struct {
-	ID             string  `json:"id"`
-	Model          string  `json:"model"`
-	Engine         string  `json:"engine"`
-	RunID          string  `json:"runId"`
-	State          string  `json:"state"`
-	OriginatedFrom string  `json:"originatedFrom"`
-	ScheduledOn    string  `json:"scheduledOn,omitempty"`
-	CreatedAt      int64   `json:"createdAt"`
-	StartedAt      *int64  `json:"startedAt"`
-	CompletedAt    *int64  `json:"completedAt"`
-	Error          *string `json:"error"`
-	RequesterID    *string `json:"requesterId"`
+	Detail         *jobmetrics.Detail `json:"detail,omitempty"`
+	ID             string             `json:"id"`
+	Model          string             `json:"model"`
+	Engine         string             `json:"engine"`
+	RunID          string             `json:"runId"`
+	State          string             `json:"state"`
+	OriginatedFrom string             `json:"originatedFrom"`
+	ScheduledOn    string             `json:"scheduledOn,omitempty"`
+	CreatedAt      int64              `json:"createdAt"`
+	StartedAt      *int64             `json:"startedAt"`
+	CompletedAt    *int64             `json:"completedAt"`
+	Error          *string            `json:"error"`
+	RequesterID    *string            `json:"requesterId"`
 	// Seq counts this workload's events, from 1, in emission order.
 	//
 	// The workload-manager's inter-node dedup is a permanent set, so an event
@@ -355,6 +357,7 @@ func (sc *statusCapture) FlushError() error {
 }
 
 type Proxy struct {
+	managed managedGateway
 	// facadeMu guards facades, which is empty until the broker enables one. The
 	// process starts with no engine presence at all, so every reader has to
 	// tolerate a miss rather than assume a facade exists.
@@ -570,13 +573,14 @@ const maxDispatchAttempts = 5
 var jobDeadline = 10 * time.Minute
 
 // targetWatchInterval is how often an in-flight attempt rechecks that its
-// target is still in discovery. It bounds detection latency only: the effect is
-// to replace a full first-content budget spent waiting on a node that is
-// already gone with a sub-second abort.
+// target is still in discovery. For a paired node allow two advertisement
+// intervals for a transient withdrawal while the original connection is live.
 //
 // A var (not a const) only so a test can shorten it; production never
 // reassigns it.
 var targetWatchInterval = 500 * time.Millisecond
+
+const pairedDiscoveryGrace = 10 * time.Second
 
 // defaultRetryBackoff is the delay before a retry, indexed by the number of
 // dispatches already made and clamped to the last entry. It also paces the poll
@@ -847,6 +851,10 @@ func (p *Proxy) emitWorkload(method string, w Workload) {
 // pinned to that peer's exact server cert. Empty peerUUID means a plain-HTTP
 // dial — the local backend (self) or an explicit manual node.
 type candidate struct {
+	ownedBackend        bool
+	gatewayModel        string
+	catalogModels       []string
+	onDemand            bool
 	localInventoryKnown bool
 	availableModels     []string
 
@@ -1169,11 +1177,14 @@ func (f *facade) serveModelList(w http.ResponseWriter, r *http.Request, matchedR
 	for i, result := range results {
 		if !result.ok {
 			slog.Debug("model list candidate unavailable",
-				"node_id", candidates[i].id, "target", candidates[i].url.Host, "err", result.err)
+				"node_id", candidates[i].id, "target", candidates[i].url.Host, "err", requestDiagnostic(r, result.err))
 			continue
 		}
 		success = true
 		for _, item := range result.items {
+			if !gatewayAllows(r, item.key) {
+				continue
+			}
 			if previous, duplicate := seen[item.key]; duplicate {
 				if previous.digest != "" && item.digest != "" && previous.digest != item.digest {
 					slog.Warn("conflicting model digests across candidates",
@@ -1231,7 +1242,18 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	isInf := isInferenceRequest(f.profile, r.Method, r.URL.Path)
 	role, routed := f.profile.roleFor(r.Method, r.URL.Path)
 	lookup := routed && role == roleModelLookupPOST
-	bodyBytes, model, bodyErr := bufferBodyAndModel(r, lookup)
+	plan, _ := r.Context().Value(gatewayPlanKey{}).(*gatewayPlan)
+	if plan != nil && !plan.received.IsZero() {
+		start = plan.received
+	}
+	var bodyBytes []byte
+	var model string
+	var bodyErr error
+	if plan != nil {
+		bodyBytes, model = plan.body, plan.public
+	} else {
+		bodyBytes, model, bodyErr = bufferBodyAndModel(r, lookup)
+	}
 	if bodyErr != nil {
 		// errBodyTooLarge (413) is answered here so the oversized body never
 		// reaches candidate selection or an engine. Any other read error
@@ -1247,13 +1269,23 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		slog.Warn("request body read error", "id", reqID, "err", bodyErr)
+		slog.Warn("request body read error", "id", reqID, "err", requestDiagnostic(r, bodyErr))
+	}
+	if isInf && !gatewayBodyAllowed(r, bodyBytes, model) {
+		writeIngressError(w, http.StatusForbidden, "model", "model access denied")
+		return
 	}
 	routingModel := ""
 	if isInf || lookup {
 		routingModel = model
 	}
-	candidates := f.resolveCandidates(routingModel)
+	var candidates []candidate
+	if plan != nil {
+		candidates = plan.initial
+	} else {
+		candidates = f.resolveCandidates(routingModel)
+	}
+	active := f
 	if cors.IsPreflight(r) {
 		targets := make([]cors.Target, 0, len(candidates))
 		for _, cand := range candidates {
@@ -1303,7 +1335,7 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		status, err := f.serveModelList(w, r, matchedRoute, candidates)
 		errText := ""
 		if err != nil {
-			errText = err.Error()
+			errText = requestDiagnostic(r, err)
 		}
 		_ = f.notify("proxy/request", RequestEvent{
 			ID: reqID, Method: r.Method, Path: r.URL.Path, Target: "cluster",
@@ -1391,9 +1423,15 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	// scheduler counts pending work by scheduledOn, so naming a node we have
 	// not tried would inflate its load. Each dispatch and each gap between
 	// attempts re-points it.
+	var meter *jobMeter
 	if isInf && model != "" {
+		meter = newJobMeter(r, start, model)
+		if plan != nil {
+			reqID = meter.detail.RequestID
+		}
 		createdMs := start.UnixMilli()
 		wl = &Workload{
+			Detail:    meter.snapshot(""),
 			ID:        reqID,
 			Model:     model,
 			Engine:    f.profile.Name,
@@ -1427,10 +1465,14 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 			wl.CompletedAt = &now
 			wl.State = state
 			if errMsg != "" {
+				if plan != nil {
+					errMsg = jobmetrics.SafeFailure(errMsg)
+				}
 				wl.Error = &errMsg
 			}
 			wl.Seq = nextWlSeq()
 			snapshot := *wl
+			snapshot.Detail = meter.snapshot(state)
 			wlMu.Unlock()
 			// Only "completed" gets its own method; every other terminal state,
 			// including "cancelled", rides workload:errored. The workload
@@ -1559,7 +1601,9 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 				// differing only in how we noticed: a client that vanished
 				// without a FIN never cancels the context, so the write
 				// deadline is what surfaces it. Classified identically.
-				emitTerminal("cancelled", "client connection lost: "+committedSC.wroteErr.Error())
+				emitTerminal("cancelled", "client connection lost: "+requestDiagnostic(r, committedSC.wroteErr))
+			case plan != nil && aborted != nil:
+				emitTerminal("failed", "upstream stream aborted mid-response")
 			case proxyErr != "" || finalStatus >= http.StatusBadRequest:
 				msg := proxyErr
 				if msg == "" {
@@ -1591,13 +1635,15 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		wlMu.Lock()
-		if terminated || wl.ScheduledOn == nodeID {
+		if terminated || (wl.ScheduledOn == nodeID && wl.Engine == active.profile.Name) {
 			wlMu.Unlock()
 			return
 		}
 		wl.ScheduledOn = nodeID
+		wl.Engine = active.profile.Name
 		wl.Seq = nextWlSeq()
 		snapshot := *wl
+		snapshot.Detail = meter.snapshot("")
 		wlMu.Unlock()
 		p.emitWorkload(workloadSubmittedMethod, snapshot)
 	}
@@ -1622,7 +1668,7 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		defer resMu.Unlock()
 		p.releaseReservation(held)
 		var out []candidate
-		out, held = p.reserveCandidate(f, cands)
+		out, held = p.reserveCandidate(active, cands)
 		return out
 	}
 
@@ -1679,6 +1725,17 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.Context().Err() != nil {
 			break
 		}
+		if plan != nil && dispatches > 0 {
+			repointWorkload("")
+			releaseHeld()
+			var available []candidate
+			active, available = plan.next(r)
+			if active == nil || r.Context().Err() != nil || !time.Now().Before(deadline) {
+				break
+			}
+			round = takeHeld(available)
+			next = 0
+		}
 		if next >= len(round) {
 			if !retryRounds {
 				// Single pass: the candidate list is the whole budget.
@@ -1706,6 +1763,19 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		cand := round[next]
 		next++
+		if plan != nil && plan.claim != nil && plan.claim.waiting {
+			repointWorkload(cand.id)
+			if !plan.awaitSlot(r, deadline, time.Second, func(target *facade, chosen candidate) {
+				if active != target || cand.id != chosen.id {
+					active = target
+					takeHeld([]candidate{chosen})
+					repointWorkload(chosen.id)
+				}
+				cand = chosen
+			}) {
+				break
+			}
+		}
 		dispatches++
 		// lastPermitted means no further dispatch can happen, so this attempt's
 		// failure is the client's answer. It is not "last candidate in the
@@ -1713,6 +1783,20 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		lastPermitted := dispatches >= maxDispatches ||
 			(retryRounds && !time.Now().Before(deadline))
 		last := lastPermitted
+		attemptFacade := active
+		nativeModel, payload := model, bodyBytes
+		if plan != nil {
+			if !plan.current() || r.Context().Err() != nil {
+				break
+			}
+			nativeModel = cand.gatewayModel
+			plan.tried[gatewayAttempt{attemptFacade.profile.Name, cand.id, nativeModel}] = true
+			last = last || !plan.more
+			if nativeModel != model {
+				payload = translateModel(bodyBytes, nativeModel, false)
+			}
+		}
+		meter.begin(attemptFacade.profile.Name, nativeModel, cand.id)
 		repointWorkload(cand.id)
 		// The claim follows the node we are about to try, not the one
 		// reserveCandidate happened to pick for the round — an attempt can hold
@@ -1731,12 +1815,9 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		// see attemptClaim for why a pair of channels could not.
 		claim := &attemptClaim{}
 
-		// Watch the target while the attempt is pre-commit. A node that has
-		// dropped out of discovery is not coming back to answer a request
-		// already sent to it, and without this the attempt sat out the whole
-		// first-content budget before failing over — while the broker had
-		// already stamped the record failed from its own node-loss sweep, so
-		// the UI said failed while the client still waited.
+		// A busy paired engine can briefly disappear before first content.
+		// Keep only the existing attempt alive, never dispatch to a missing
+		// node. Explicit manual removals and loss of trust get no grace.
 		//
 		// Polling rather than subscribing keeps this out of Discovery's
 		// contract, and the interval only bounds detection latency. Watching
@@ -1746,22 +1827,35 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		// Read the interval once, on this goroutine: the watcher must not
 		// depend on a value that could change under it mid-attempt.
 		watchEvery := targetWatchInterval
-		go func() {
+		peerPin := attemptFacade.host.mesh.PeerRecordID(cand.peerUUID)
+		go func(attemptFacade *facade, cand candidate) {
 			t := time.NewTicker(watchEvery)
 			defer t.Stop()
+			var missingSince time.Time
 			for {
 				select {
 				case <-attemptCtx.Done():
 					return
-				case <-t.C:
+				case now := <-t.C:
 					// The commit path may have claimed the outcome since the
 					// last tick, in which case this attempt is no longer ours
 					// to cancel.
 					if claim.settled() {
 						return
 					}
-					if f.discovery.Has(cand.id) {
+					if attemptFacade.discovery.Has(cand.id) {
+						missingSince = time.Time{}
 						continue
+					}
+					if peerPin != "" {
+						mesh := attemptFacade.host.mesh
+						mesh.Refresh()
+						if missingSince.IsZero() {
+							missingSince = now
+						}
+						if mesh.PeerRecordID(cand.peerUUID) == peerPin && now.Sub(missingSince) < pairedDiscoveryGrace {
+							continue
+						}
 					}
 					if claim.abandon() {
 						cancelAttempt()
@@ -1769,17 +1863,49 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-		}()
+		}(attemptFacade, cand)
 
 		// ReverseProxy derives the outbound request from the one it is given,
 		// so the attempt context has to travel on a copy. The replayed body
 		// goes on the copy for the same reason.
 		attemptReq := r.WithContext(attemptCtx)
-		if bodyBytes != nil {
-			attemptReq.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+		if payload != nil {
+			attemptReq.Body = io.NopCloser(bytes.NewReader(payload))
+			if plan != nil {
+				attemptReq.ContentLength = int64(len(payload))
+			}
 		}
 		retry := false
 		sc := &statusCapture{ResponseWriter: w, status: http.StatusOK, idle: idleClientWriteTimeout}
+		transport := attemptFacade.requestTransportForCandidate(cand, attemptReq, nativeModel, payload)
+		if plan != nil && plan.spare != nil {
+			o := plan.spare
+			alt := o.candidate
+			altBody := translateModel(bodyBytes, alt.gatewayModel, false)
+			plan.tried[gatewayAttempt{o.profile.Engine, alt.id, alt.gatewayModel}] = true
+			transport = raceTransport{
+				primary: transport, secondary: o.facade.requestTransportForCandidate(alt, attemptReq, alt.gatewayModel, altBody),
+				target: alt, payload: altBody,
+				resolve: func(second bool) {
+					s := &plan.g.scheduler
+					s.mu.Lock()
+					s.races++
+					if second {
+						s.secondaryWins++
+					}
+					plan.endRaceLocked(second)
+					s.mu.Unlock()
+					if second {
+						attemptFacade, active, cand, nativeModel = o.facade, o.facade, alt, alt.gatewayModel
+						meter.mu.Lock()
+						a := &meter.detail.Attempts[len(meter.detail.Attempts)-1]
+						a.Node, a.Engine, a.Model = alt.id, o.profile.Engine, alt.gatewayModel
+						meter.mu.Unlock()
+						repointWorkload(alt.id)
+					}
+				},
+			}
+		}
 
 		proxy := &httputil.ReverseProxy{
 			Director: func(req *http.Request) {
@@ -1789,11 +1915,16 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 			},
 			// A remote cluster peer is dialed over mTLS (per-peer pinned config);
 			// self/manual candidates use the plain transport. See candidateTransport.
-			Transport: f.requestTransportForCandidate(cand, r, model),
+			Transport: transport,
 			// ModifyResponse fires when the upstream's status line + headers
 			// have arrived but before the body streams. That's both the retry
 			// decision point and, on commit, the time-to-first-byte boundary.
 			ModifyResponse: func(resp *http.Response) error {
+				code := ""
+				if resp.StatusCode >= 400 {
+					code = "http"
+				}
+				meter.status(resp.StatusCode, code)
 				if !last && shouldRetry(resp.StatusCode) {
 					// Abort before streaming: ReverseProxy closes resp.Body and
 					// calls ErrorHandler with our sentinel, then we try next.
@@ -1809,7 +1940,7 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 				// guessing per-dialect defaults (Ollama streams by default,
 				// the OpenAI routes do not).
 				var peeked io.ReadCloser
-				if isInf {
+				if isInf && (plan == nil || resp.StatusCode < 400) {
 					body, err := awaitFirstBody(resp.Body, firstBodyTimeout)
 					if err != nil {
 						// This response must not commit, whether or not another
@@ -1823,18 +1954,18 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 						//
 						// Returning an error is what releases that reader:
 						// ReverseProxy closes resp.Body and calls ErrorHandler.
-						proxyErr = err.Error()
+						proxyErr = requestDiagnostic(r, err)
 						if !last {
 							retry = true
 							slog.Warn("proxy upstream produced no content, failing over",
 								"id", reqID, "node_id", cand.id, "target", cand.url.Host,
-								"path", r.URL.Path, "err", err)
+								"path", r.URL.Path, "err", proxyErr)
 							return retrySignal{}
 						}
 						slog.Warn("proxy upstream produced no content, retries exhausted",
 							"id", reqID, "node_id", cand.id, "target", cand.url.Host,
 							"method", r.Method, "path", r.URL.Path,
-							"duration_ms", time.Since(start).Milliseconds(), "err", err)
+							"duration_ms", time.Since(start).Milliseconds(), "err", proxyErr)
 						return err
 					}
 					peeked = body
@@ -1858,6 +1989,10 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 				// lost claim leaves the body untouched for ReverseProxy to close.
 				if peeked != nil {
 					resp.Body = peeked
+				}
+				meter.observe(resp)
+				if plan != nil && nativeModel != model {
+					translateGatewayResponse(resp, model)
 				}
 				// Committing to this candidate — body stream is about to begin.
 				ttfbMs = time.Since(start).Milliseconds()
@@ -1908,6 +2043,7 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 							wl.ScheduledOn = cand.id
 							wl.Seq = nextWlSeq()
 							snapshot := *wl
+							snapshot.Detail = meter.snapshot("")
 							wlMu.Unlock()
 							p.emitWorkload(workloadStartedMethod, snapshot)
 						} else {
@@ -1926,27 +2062,35 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 				// can fail over to another of its published addresses
 				// (multi-homed peer). The in-request failover below moves on to
 				// the next node.
-				f.targets.Forget(cand.id)
+				attemptFacade.targets.Forget(cand.id)
+				code := "transport"
+				if stderrors.Is(err, errFirstBodyTimeout) || stderrors.Is(err, context.DeadlineExceeded) {
+					code = "timeout"
+				}
+				if claim.abandoned() {
+					code = "disconnected"
+				}
+				meter.status(0, code)
 				if !last {
 					// Transport/dial error with candidates left: fail over.
 					retry = true
-					proxyErr = err.Error()
+					proxyErr = requestDiagnostic(r, err)
 					slog.Warn("proxy upstream error, failing over",
 						"id", reqID, "node_id", cand.id, "target", cand.url.Host,
-						"path", r.URL.Path, "err", err)
+						"path", r.URL.Path, "err", proxyErr)
 					return
 				}
 				// No further dispatch is permitted: terminal, surface it.
 				respondedWithError = true
 				servedNodeID = cand.id
 				servedTarget = cand.url.Host
-				proxyErr = err.Error()
+				proxyErr = requestDiagnostic(r, err)
 				slog.Warn("proxy upstream error, retries exhausted",
 					"id", reqID, "node_id", cand.id, "target", cand.url.Host,
 					"method", r.Method, "path", r.URL.Path,
-					"duration_ms", time.Since(start).Milliseconds(), "err", err)
+					"duration_ms", time.Since(start).Milliseconds(), "err", proxyErr)
 				body, mErr := json.Marshal(map[string]string{
-					"error": "upstream error: " + err.Error(),
+					"error": "upstream error: " + proxyErr,
 				})
 				if mErr != nil {
 					body = []byte(`{"error":"upstream error"}`)
@@ -1964,8 +2108,14 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 			},
 		}
 
-		proxy.ServeHTTP(sc, attemptReq)
-		cancelAttempt()
+		if gatewayRequest(r) {
+			// ReverseProxy otherwise logs raw upstream stream errors to stderr.
+			proxy.ErrorLog = gatewayErrorLog
+		}
+		func() {
+			defer cancelAttempt()
+			proxy.ServeHTTP(sc, attemptReq)
+		}()
 		// Record how this candidate behaved for the next request's ordering.
 		// Measured, not classified from the error: a dial failure is bounded by
 		// the much shorter dial timeout and a status-based retry commits a
@@ -1994,6 +2144,9 @@ func (f *facade) handleHTTP(w http.ResponseWriter, r *http.Request) {
 			// Name the real reason rather than the bare "context canceled" the
 			// transport reports, which reads identically to a client hangup.
 			proxyErr = errTargetGone.Error()
+		}
+		if retry {
+			meter.snapshot("retry")
 		}
 		if !retry {
 			finalStatus = sc.status
@@ -2120,6 +2273,7 @@ func (f *facade) resolveCandidates(model string) []candidate {
 			return
 		}
 		peerUUID := ""
+		owned := n.Local
 		switch {
 		case n.Local:
 			// Engine-manager's immediate inventory is this node's own capability.
@@ -2134,6 +2288,7 @@ func (f *facade) resolveCandidates(model string) []candidate {
 				return
 			}
 			u = lb
+			owned = !f.discovery.IsManual(n.ID)
 		case p.mesh.HasPin(n.ClusterUUID):
 			// Reach this peer's proxy over mTLS using its current pin. Relay-fed
 			// remote records have already passed pinned-and-trusted admission;
@@ -2166,7 +2321,14 @@ func (f *facade) resolveCandidates(model string) []candidate {
 		if f.profile.LoadOnRequest {
 			availableModels = append([]string{}, n.Models...)
 		}
+		catalogModels := n.Models
+		if n.unattributed {
+			catalogModels = nil
+		}
 		out = append(out, candidate{
+			ownedBackend:        owned,
+			catalogModels:       catalogModels,
+			onDemand:            f.profile.LoadOnRequest && owned,
 			localInventoryKnown: n.Local && f.profile.LoadOnRequest,
 			availableModels:     availableModels,
 			id:                  n.ID,
@@ -2772,9 +2934,10 @@ func subscribedToNode(p engineProfile, n noderec.DirectoryNode) (Node, bool) {
 	// DirectoryNode always carries a hostUuid (the scanner guarantees it at the
 	// browse boundary), so there is no name fallback here.
 	return Node{
-		ID:   n.HostUUID,
-		Host: n.Name,
-		Port: svc.Port,
+		Local: verification == noderec.IdentityLocal,
+		ID:    n.HostUUID,
+		Host:  n.Name,
+		Port:  svc.Port,
 		// The node's whole ranked address list, not just its canonical one: a
 		// multi-homed peer's best address from its own vantage point may be a
 		// direct-connect link this host cannot reach, and routing needs somewhere
@@ -2787,7 +2950,8 @@ func subscribedToNode(p engineProfile, n noderec.DirectoryNode) (Node, bool) {
 		// a model that a dual-engine node serves solely via LM Studio isn't
 		// accepted as an Ollama owner here (falls back to the union for a peer
 		// that sends no attribution — see DirectoryNode.EngineModels).
-		Models: append([]string(nil), n.EngineModels(p.Name)...),
+		Models:       slices.Clone(n.EngineModels(p.Name)),
+		unattributed: n.ModelsByEngine == nil && n.Models != nil,
 	}, true
 }
 
@@ -2881,6 +3045,14 @@ func (p *Proxy) handleMessage(msg *Message) {
 	}
 
 	switch method {
+	case "gateway/benchmarks":
+		go func() { p.codec.Respond(msg.ID, p.benchmarkReport()) }()
+	case "gateway/update":
+		if p.managed.owner == nil {
+			p.codec.RespondError(msg.ID, -32000, "gateway unavailable")
+			return
+		}
+		p.managed.applyMessage(msg)
 	case "node/set-local-models":
 		f, ok := p.requireFacade(msg, engine)
 		if !ok {

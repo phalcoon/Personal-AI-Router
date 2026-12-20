@@ -273,7 +273,9 @@ func TestLlamaCPP_SendsTheModelAlone(t *testing.T) {
 // or llama.cpp can download, and llama.cpp's needs a quantization after a colon.
 func TestDownloadPrompt_UsesTheEnginesSpelling(t *testing.T) {
 	for _, e := range engines.All() {
-		assert.Contains(t, downloadExamples, e.Name, "every engine needs a download example")
+		if modelWires[e.Name]["pull"] != nil {
+			assert.Contains(t, downloadExamples, e.Name, "every downloadable engine needs an example")
+		}
 	}
 	assert.Contains(t, downloadPrompt(engines.NameLlamaCPP, "llama.cpp"), ":Q4_K_M", "llama.cpp prompt must show the quantization suffix")
 	assert.Equal(t, "model name for No Such Engine", downloadPrompt("nosuchengine", "No Such Engine"))
@@ -287,6 +289,10 @@ func TestEveryEngine_HasAModelWire(t *testing.T) {
 	for _, e := range engines.All() {
 		for op := range modelActions {
 			_, err := modelActionWire(e.Name, op, "m")
+			if (e.Name == engines.NameBasalt || e.Name == engines.NameIKLlama) && (op == "delete" || op == "pull") {
+				require.Error(t, err)
+				continue
+			}
 			require.NoError(t, err, "%s must have a local wire for %s", e.Name, op)
 		}
 	}

@@ -5,6 +5,49 @@ SPDX-License-Identifier: Apache-2.0
 
 # Microservice: UI Broker (`nvpair-ui-broker`)
 
+## Client gateway
+
+Managed requests have a random 128-bit ID that stays fixed across engine
+changes. The broker matches them by origin, proxy run and request ID, including
+when loading terminal history. A queued placement can change engines or nodes
+without adding a job. Delayed placements cannot override a newer sequenced
+placement or an authoritative terminal event. Native numeric counters remain
+scoped to the engine. No idle or duration threshold identifies a migration.
+
+`gateway:manage` handles enrollment, status, revision-checked listener changes,
+application credentials and prototype retirement. The selected primary serializes
+policy edits. Replicas require a fresh authenticated snapshot after restart and
+expire admission 60 seconds after the last successful sync. Desktop responses
+omit verifiers. Only creation and rotation return a one-time secret.
+See [gateway administration](../../docs/client-gateway-phase-2.md) and
+[paired gateway verification and recovery](../../docs/client-gateway-phase-8.md).
+
+Policy v2 adds `alias`, `deleteAlias`, `hide` and `show` actions. The primary
+stores stable alias identities and membership. Live inventory is local to
+each gateway. See [model authorization](../../docs/client-gateway-phase-3.md).
+
+Policy v3 adds the revision-checked `priority` action. Its `engineOrder` must
+contain each supported engine exactly once. See
+[engine priority](../../docs/client-gateway-phase-4.md).
+
+The broker projects [Jobs detail](../../docs/client-gateway-phase-5.md) onto
+the shared metadata type before broadcast, replay and history writes. The
+same projection applies to records restored from disk.
+
+Policy v4 adds cluster `retention` changes with revision and confirmation
+checks. Local `usage` and `previewRetention` commands return grouped counters
+and estimated deletions respectively. Paired brokers use `usagePage` on the
+authenticated settings channel for incremental, origin-owned updates.
+See [cluster usage and retention](../../docs/client-gateway-phase-6.md).
+
+The read-only `activity` action requests the latest ephemeral Basalt sample
+from the local or a pinned peer broker. It accepts only a target node and
+does not change gateway policy or enable a listener. The executing broker
+owns the bounded loopback stream. The optional numeric `queued` field reports
+waiting requests separately from `busy` and `slots`. Missing counts remain
+unknown. The relay excludes request and slot identities.
+See [live activity](../../docs/client-gateway-phase-7.md).
+
 ## 1. Purpose
 The single front door every PAIR client talks to, and the supervisor of every other runtime worker on the node. A client — the Electron desktop app or `nvpair-tui` — starts exactly one process, `nvpair-ui-broker`, and speaks newline-delimited JSON-RPC 2.0 to it over stdio (or `--ipc`). The broker spawns, supervises, restarts, and tears down `nvpair-node-scanner`, `nvpair-errors`, `nvpair-node-settings`, `nvpair-engine-manager`, `nvpair-node-info`, `nvpair-proxy` (one process hosting a facade per enabled engine), `nvpair-workload-manager`, `nvpair-manual-nodes`, `nvpair-cluster-manager`, and `nvpair-job-scheduler`; relays each worker's JSON-RPC surface under its own namespace; **projects** their private notifications into the client-facing push events the UI renders; and runs the engine settings operations through which every change to an engine's launch or ports is made. No client ever names, launches, or addresses a worker process directly, and there is no broker-absent fallback: if the broker is not running, PAIR has no service.
 
@@ -568,6 +611,15 @@ The broker owns the combined settings operation for each engine: its server port
 - **External**: first-party shared packages only — `nvpair-shared/applog` (structured logging plus `--log-level` and the `log/set-level` fan-out), `nvpair-shared/appdir` (per-user data dir), `nvpair-shared/clustertrust` (read-only membership and node-principal lookup against the cluster dir), `nvpair-shared/errors` (the `ServiceError` / `ClearParams` wire shapes), `nvpair-shared/nodeid`, `nvpair-shared/noderec` (service keys, `DirectoryNode`, the register/subscribe wire), `nvpair-shared/schedulerwire` (priority and telemetry wire), `nvpair-shared/engines` (engine identity, facade names, and addressed methods), `nvpair-shared/enginesettings` (the settings snapshot and request shapes), plus the local `relay` and `workloadstore` packages. No third-party runtime services and no network calls of its own.
 
 ## 9. Data Ownership
+
+Before publishing a local lifecycle event or accepting a peer upsert, the
+broker projects the envelope through `workloadstore.LifecycleMetadata`.
+History restore applies the same field filter. Preserve the documented job
+identifiers, placement, lifecycle, timestamps and sequence. Drop unknown
+fields and reduce free-form failures to known categories or numeric HTTP
+statuses. Extend this projection and its privacy tests together when adding
+new workload metadata. Existing backup files are not rewritten on read.
+
 - **Owned**: the source-aware discovery store and its full hardware observations
   with receipt times; the owned local hardware replay cache; durable manual-node
   configuration; the workload index/history; service registrations; priority

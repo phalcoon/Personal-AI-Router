@@ -5,6 +5,11 @@ SPDX-License-Identifier: Apache-2.0
 
 # Microservice: Workload Manager
 
+The heartbeat retains one latest event per managed gateway request, identified
+by origin, proxy run and 128-bit request ID. Routing to another engine replaces
+the previous placement. Native counters remain scoped to their engine. The
+wire deduplication key still includes the engine and sequence of each event.
+
 > **Implementation note (cluster membership is live):** the inter-node mTLS
 > described below is unconditional — there is no plain-HTTP personality on the
 > `wl` port — and membership is evaluated continuously rather than at startup.
@@ -77,8 +82,13 @@ Tracks inference workloads cluster-wide as they are queued, executed, and retire
   completedAt: number | null
   error: string | null
   requesterId: string | null
+  detail?: JobDetail     // Typed request identity, attempts and numeric metrics
 }
 ```
+
+See [Jobs metadata and privacy](../../docs/client-gateway-phase-5.md).
+The optional detail object does not change the deduplication key. Only
+typed lifecycle fields are relayed to peers.
 
 `WorkloadState` (enum): `"queued" | "running" | "completed" | "failed" | "cancelled"`
 - Method → `state`: `workload:submitted` → `queued`, `workload:started` → `running`, `workload:completed` → `completed`, `workload:errored` → `failed` or `cancelled`.

@@ -1,0 +1,84 @@
+{
+  "$schema": "../manifest.schema.json",
+  "engine": "ikllama",
+  "display_name": "ik-llama",
+  "manifest_version": 1,
+  "detect": [
+    "~/.local/bin/ik-llama-server"
+  ],
+  "runtime": {
+    "port": 18081,
+    "bind": "127.0.0.1",
+    "ready": {
+      "http": "http://127.0.0.1:{port}/health",
+      "status": 200,
+      "timeout_s": 300
+    },
+    "health": {
+      "http": "http://127.0.0.1:{port}/v1/models",
+      "status": 200,
+      "interval_s": 5
+    },
+    "bin": "~/.local/bin/ik-llama-server",
+    "wait_for_model": true,
+    "args": [
+      "--host",
+      "{host}",
+      "--port",
+      "{port}"
+    ],
+    "editable_launch": {
+      "controls": [
+        {
+          "flags": [
+            "--host"
+          ],
+          "value": "{server.host}"
+        },
+        {
+          "flags": [
+            "--port"
+          ],
+          "value": "{server.port}"
+        }
+      ]
+    },
+    "stop": {
+      "signal": "term",
+      "grace_s": 30
+    }
+  },
+  "platforms": {
+    "linux/amd64": {},
+    "linux/arm64": {}
+  },
+  "actions": {
+    "list_models": {
+      "gguf_cache": true,
+      "result": {
+        "array": "data",
+        "field": "id"
+      }
+    },
+    "loaded_models": {
+      "http": {
+        "method": "GET",
+        "path": "/v1/models"
+      },
+      "result": {
+        "array": "data",
+        "field": "id"
+      }
+    },
+    "load_model": {
+      "launch_model": {
+        "flag": "--model"
+      }
+    },
+    "unload_model": {
+      "stop_engine": true
+    }
+  },
+  "models_dir": "~/.ik-llama/models",
+  "advertised_models": "available"
+}

@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from 'vitest'
-import { GPU_COLOR_PALETTE, WORKLOAD_COLOR_MAP } from '@/ui/constants/colors'
+import { WORKLOAD_COLOR_MAP } from '@/ui/constants/colors'
+import { getWorkloadColorBar, getWorkloadStateColor } from '@/ui/utils/colors'
 import { workloadNodeLabel } from '@/ui/utils/workload-labels'
 
 const STARTED_AT = 1_700_000_000_000
 
 describe('workloadNodeLabel', () => {
-    it('says Sent to for an in-flight job', () => {
-        expect(workloadNodeLabel({ state: 'queued', startedAt: null })).toBe('Sent to')
+    it('distinguishes waiting from running on the assigned node', () => {
+        expect(workloadNodeLabel({ state: 'queued', startedAt: null })).toBe('Waiting on')
     })
 
     it('says Running on for a running job', () => {
@@ -47,7 +48,9 @@ describe('WORKLOAD_COLOR_MAP', () => {
         }
     })
 
-    it('colors in-flight jobs with the GPU chart yellow', () => {
-        expect(GPU_COLOR_PALETTE).toContain(WORKLOAD_COLOR_MAP.yellow)
+    it('uses matching teal cards and connections for waiting jobs', () => {
+        expect(getWorkloadColorBar('queued')).toBe(WORKLOAD_COLOR_MAP.teal)
+        expect(getWorkloadStateColor('queued')).toBe('teal')
+        expect(getWorkloadStateColor('running')).toBe('blue')
     })
 })

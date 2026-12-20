@@ -178,6 +178,11 @@ type Runtime struct {
 	// a non-nil empty slice keeps only fixed and managed arguments. Use
 	// omitzero to omit nil while preserving explicit empty arrays in JSON.
 	LaunchArgs []string `json:"launch_args,omitzero"`
+
+	// IKDrafts maps absolute target paths to node-local MTP companions.
+	// Keep these separate from the editable args so a model switch or
+	// idle unload never saves the previous model's draft in the command.
+	IKDrafts map[string]IKDraft `json:"ik_drafts,omitempty"`
 	// AutoLaunch lets the manager add startup arguments that depend on the model
 	// being served and the machine, at every start. Arguments the user saved
 	// always win, and nothing added here is written back to saved settings.
@@ -297,8 +302,9 @@ func (r *Runtime) hasCustomLaunch() bool {
 // its JSON response body. Field supports the same validated dotted object path
 // syntax as action result filters.
 type ProbeJSONMatch struct {
-	Field string `json:"field"`
-	Value string `json:"value"`
+	Field    string `json:"field"`
+	Value    string `json:"value"`
+	Nonempty bool   `json:"nonempty,omitempty"`
 }
 
 // Probe is an HTTP or TCP reachability check. Exactly one of HTTP/TCP should be
@@ -334,7 +340,8 @@ type Action struct {
 	// HFCache lists the models in a Hugging Face hub cache directory. It reads
 	// the disk and needs no running engine, so an engine that serves one model
 	// per process can still show everything it could be switched to.
-	HFCache *ActionHFCache `json:"hf_cache,omitempty"`
+	GGUFCache bool           `json:"gguf_cache,omitempty"`
+	HFCache   *ActionHFCache `json:"hf_cache,omitempty"`
 	// LaunchModel makes the action switch the model an engine is serving, for an
 	// engine that has no load call because the model is a launch argument.
 	LaunchModel *ActionLaunchModel `json:"launch_model,omitempty"`
@@ -876,7 +883,7 @@ func (m *Manifest) Validate() error {
 	}
 	if m.AdvertisedModels == advertisedModelsAvailable {
 		action, ok := m.Actions["list_models"]
-		if !ok || action.HFCache == nil {
+		if !ok || (action.HFCache == nil && !action.GGUFCache) {
 			return fmt.Errorf("advertised_models available requires a cached model inventory")
 		}
 		for _, platform := range m.Platforms {
@@ -1111,7 +1118,7 @@ func validateProbe(key, which string, p *Probe) error {
 		if !resultMatchFieldPathRe.MatchString(p.JSONMatch.Field) {
 			return fmt.Errorf("platform %q: runtime.%s json_match.field %q is not a valid object path", key, which, p.JSONMatch.Field)
 		}
-		if strings.TrimSpace(p.JSONMatch.Value) == "" {
+		if (strings.TrimSpace(p.JSONMatch.Value) == "") != p.JSONMatch.Nonempty {
 			return fmt.Errorf("platform %q: runtime.%s json_match.value is required", key, which)
 		}
 	}
@@ -1133,6 +1140,12 @@ func (a *Action) validate(name string) error {
 		kinds++
 	}
 	if hasRemovePath {
+		kinds++
+	}
+	if a.GGUFCache {
+		if name != "list_models" {
+			return fmt.Errorf("gguf_cache requires list_models")
+		}
 		kinds++
 	}
 	if hasHFCache {

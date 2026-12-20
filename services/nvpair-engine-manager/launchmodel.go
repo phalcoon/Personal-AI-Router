@@ -109,7 +109,7 @@ func (e *Executor) changeLaunchModel(ctx context.Context, engine string, spec *A
 		return nil, errors.New(`launch_model params must be {"model": "<model id>"}`)
 	}
 	model := strings.TrimSpace(request.Model)
-	if model == "" || (!forRequest && !hfModelIDRe.MatchString(model)) {
+	if model == "" || (engine != "ikllama" && !forRequest && !hfModelIDRe.MatchString(model)) {
 		return nil, fmt.Errorf("%q is not a valid model id (want a Hugging Face id such as org/name)", request.Model)
 	}
 
@@ -130,40 +130,57 @@ func (e *Executor) changeLaunchModel(ctx context.Context, engine string, spec *A
 					return nil
 				}
 			}
-			if !hfModelIDRe.MatchString(model) {
+			if engine != "ikllama" && !hfModelIDRe.MatchString(model) {
 				return fmt.Errorf("%q is not a valid cached model id", model)
 			}
 			action, ok := edit.st.manifest.Actions["list_models"]
-			if !ok || action.Result == nil || action.HFCache == nil {
+			if !ok || action.Result == nil || (action.HFCache == nil && !(engine == "ikllama" && action.GGUFCache)) {
 				return errors.New("model inventory is unavailable")
 			}
 			downloaded, ok := e.queryModelList(ctx, engine, "list_models", action.Result)
 			if !ok || !slices.Contains(downloaded, model) {
 				return fmt.Errorf("%w: %q", errRequestModelNotCached, model)
 			}
-			// Inventory accepts any complete snapshot, but startup loads the
-			// configured revision. Do not let inference download another one.
-			args, err := parseLaunchText(current.LaunchText)
-			if err != nil {
-				return err
-			}
-			cache, err := resolvePlaceholders(action.HFCache.Dir, hfActionVars(edit.st))
-			if err != nil {
-				return err
-			}
-			revision := hfRevision(args)
-			snapshot, cached := hfSnapshotDir(expandPath(cache), model, revision)
-			if cached {
-				_, _, cached = completeHFSnapshot(snapshot)
-			}
-			if !cached {
-				return fmt.Errorf("%w: %q at revision %q", errRequestModelNotCached, model, revision)
+			if action.HFCache != nil {
+				// Inventory accepts any complete snapshot, but startup loads the
+				// configured revision. Do not let inference download another one.
+				args, err := parseLaunchText(current.LaunchText)
+				if err != nil {
+					return err
+				}
+				cache, err := resolvePlaceholders(action.HFCache.Dir, hfActionVars(edit.st))
+				if err != nil {
+					return err
+				}
+				revision := hfRevision(args)
+				snapshot, cached := hfSnapshotDir(expandPath(cache), model, revision)
+				if cached {
+					_, _, cached = completeHFSnapshot(snapshot)
+				}
+				if !cached {
+					return fmt.Errorf("%w: %q at revision %q", errRequestModelNotCached, model, revision)
+				}
 			}
 		}
 		if !current.Editable {
 			return fmt.Errorf("the launch settings of engine %q cannot be changed: %s", engine, current.Reason)
 		}
-		text, changed, err := withLaunchFlag(current.LaunchText, spec.Flag, model)
+		value := model
+		launch := current.LaunchText
+		aliasChanged := false
+		if engine == "ikllama" {
+			path, err := ggufPath(edit.st.modelsDir, model)
+			if err != nil {
+				return err
+			}
+			value = path
+			launch, aliasChanged, err = withLaunchFlag(launch, "--alias", model)
+			if err != nil {
+				return err
+			}
+		}
+		text, changed, err := withLaunchFlag(launch, spec.Flag, value)
+		changed = changed || aliasChanged
 		if err != nil {
 			return err
 		}

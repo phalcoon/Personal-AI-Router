@@ -4,7 +4,7 @@
 import type { EngineUpdateNoticeTarget } from '@/shared/types/engines'
 
 /** Top-level content tab of the consolidated Overview window. */
-export type OverviewTab = 'overview' | 'settings'
+export type OverviewTab = 'overview' | 'activity' | 'usage' | 'benchmarks' | 'settings'
 
 /** What an Overview message modal's action button does when clicked. */
 type OverviewMessageAction =

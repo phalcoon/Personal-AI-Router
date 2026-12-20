@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 export interface EngineSettingsConfig {
+    idleMinutes?: number
     serverPort: number
     proxyPort: number
     /** Arguments and leading environment assignments, without an executable/subcommand. */

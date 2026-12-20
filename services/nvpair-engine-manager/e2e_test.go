@@ -372,7 +372,7 @@ func waitRunning(t *testing.T, frames <-chan frame, timeout time.Duration) {
 		select {
 		case f := <-frames:
 			var status EngineStatus
-			if f.Method == "engine:state-changed" && json.Unmarshal(f.Params, &status) == nil && status.Running {
+			if f.Method == "engine:state-changed" && json.Unmarshal(f.Params, &status) == nil && status.Engine == "fake" && status.Running {
 				return
 			}
 		case <-deadline:

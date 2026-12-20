@@ -77,7 +77,9 @@ capacity, model locality, latency, and affinity can grow later behind the same
   an active-only in-memory catalog keyed by
   `(originatedFrom, engine, runId, id)` (the same global identity the broker's store
   and workload-manager use — the bare `(originatedFrom, id)` collides across
-  concurrent engines and proxy restarts). On scheduler spawn/restart the Broker
+  concurrent engines and proxy restarts). For managed gateway requests, the
+  engine part is empty because the 128-bit request ID follows every placement.
+  On scheduler spawn/restart the Broker
   replays its authoritative active snapshot as ordinary upserts before the
   discovery baseline, then resumes live fanout. No workload-manager change or new
   wire method is required.
