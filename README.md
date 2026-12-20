@@ -3,23 +3,44 @@ SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All 
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# NVIDIA Personal AI Router (PAIR)
+# PAIR Cluster Edition — Basalt integration and multi-node routing
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Security Policy](https://img.shields.io/badge/security-policy-green.svg)](SECURITY.md)
 
-## PAIR Cluster Edition
+**Manage [Basalt](https://github.com/jesdga95/basalt) from the PAIR desktop
+and share its models through one OpenAI-compatible endpoint.** This community
+fork of NVIDIA Personal AI Router lets you run Basalt on a DGX Spark, manage
+it from a Windows PC, and route requests across both machines.
 
-This community fork adds a shared OpenAI-compatible gateway, per-application
-keys, model aliases, and routing based on measured performance. The desktop
-shows queued and running jobs, live engine activity, usage, and the last
-benchmark for each model on each node. The fork also adds Basalt discovery,
-installation and model management, and Linux ik-llama integration.
+[Build this fork](#quick-start) · [Set up Basalt](docs/cluster-gateway.md#prepare-the-engines) · [Connect a client](docs/cluster-gateway.md#verify-a-client)
 
-This fork starts at **Cluster Edition 1.3.0**. Build this checkout on each node
-that will participate. NVIDIA's upstream installers do not include these
-extensions. See the [cluster setup guide](docs/cluster-gateway.md) for engine
-requirements, client configuration, and scheduling behavior.
+## Basalt in PAIR
+
+- **Discover or install Basalt.** PAIR detects existing servers, lists their
+  models automatically and offers installation on compatible systems.
+- **Manage a remote server.** Edit launch settings, apply Basalt updates,
+  and download or remove models from the desktop. These controls require a
+  [supported Linux user service](docs/cluster-gateway.md#prepare-the-engines).
+- **Watch inference live.** See active slots and queue depth, follow each
+  request from the application to the serving node, and view expert activity
+  when Basalt reports it.
+
+## What else this fork adds
+
+| Feature | What you can do |
+| --- | --- |
+| Shared gateway | Point clients at any enabled PAIR gateway. Give each application its own key and control which models it can use. |
+| Model aliases | Group compatible models across engines and nodes under one name, including Linux ik-llama models. |
+| Automatic benchmarks | Compare cold and warm first-token times, prompt processing and generation speed by model and node. |
+| Queue-aware routing | Compare estimated finish times and move waiting requests to a faster node before dispatch. |
+| Usage tracking | Review usage by application, model, engine and node without saving chat content in usage records. |
+
+> **Installing Cluster Edition 1.3.0?** Build this branch on each PAIR node.
+> NVIDIA's upstream installers do not include these features. Client
+> applications can use the [gateway](docs/cluster-gateway.md) without installing PAIR.
+
+## How PAIR works
 
 NVIDIA Personal AI Router (PAIR), shown as **NVIDIA PAIR** once installed, is a
 local inference router for a group of compatible computers on the same network. It discovers participating nodes,
